@@ -1,5 +1,5 @@
 name: MineSecure
-version: 2.0.1-secure
+version: "2.0.1-secure"
 main: com.minesecure.MineSecure
 api-version: "1.20"
 commands:

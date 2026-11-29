@@ -268,16 +268,24 @@ public class SecureClient {
         return true;
     }
 
+    private static int[] parseVersionParts(String version) {
+        String[] parts = version.split("\\.");
+        int[] nums = new int[3];
+        for (int i = 0; i < 3; i++) {
+            String p = i < parts.length ? parts[i] : "0";
+            String digits = p.replaceAll("[^0-9]", "");
+            nums[i] = digits.isEmpty() ? 0 : Integer.parseInt(digits);
+        }
+        return nums;
+    }
+
     private boolean versionInRange(String version, String min, String max) {
         try {
-            String[] vp = version.split("\\.");
-            String[] mp = min.split("\\.");
-            String[] xp = max.split("\\.");
-            int v0 = Integer.parseInt(vp[0]), v1 = Integer.parseInt(vp[1]), v2 = Integer.parseInt(vp[2]);
-            int m0 = Integer.parseInt(mp[0]), m1 = Integer.parseInt(mp[1]), m2 = Integer.parseInt(mp[2]);
-            int x0 = Integer.parseInt(xp[0]), x1 = Integer.parseInt(xp[1]), x2 = Integer.parseInt(xp[2]);
-            return (v0 > m0 || (v0 == m0 && (v1 > m1 || (v1 == m1 && v2 >= m2))))
-                && (v0 < x0 || (v0 == x0 && (v1 < x1 || (v1 == x1 && v2 <= x2))));
+            int[] vp = parseVersionParts(version);
+            int[] mp = parseVersionParts(min);
+            int[] xp = parseVersionParts(max);
+            return (vp[0] > mp[0] || (vp[0] == mp[0] && (vp[1] > mp[1] || (vp[1] == mp[1] && vp[2] >= mp[2]))))
+                && (vp[0] < xp[0] || (vp[0] == xp[0] && (vp[1] < xp[1] || (vp[1] == xp[1] && vp[2] <= xp[2]))));
         } catch (Exception e) {
             plugin.getLogger().warning("[MineSecure DEBUG] Could not parse version range: " + e.getMessage());
             return true;
@@ -531,7 +539,12 @@ public class SecureClient {
         }
 
         int code = conn.getResponseCode();
-        InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        InputStream is = null;
+        try {
+            is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        } catch (Exception e) {
+            plugin.getLogger().info("[MineSecure DEBUG] Could not get response stream: " + e.getMessage());
+        }
         String body = readAll(is);
         conn.disconnect();
 
@@ -545,6 +558,9 @@ public class SecureClient {
     }
 
     private String readAll(InputStream is) throws IOException {
+        if (is == null) {
+            return "";
+        }
         StringBuilder sb = new StringBuilder();
         int b;
         while ((b = is.read()) != -1) sb.append((char) b);
