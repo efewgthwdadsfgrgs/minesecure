@@ -2,7 +2,7 @@
 # Edit these values for your server:
 
 security:
-  endpoint: "https://api.personal-mdm725.online"
+  endpoint: "https://minesecure.onrender.com"
   apiKey: "minesecure-api-key-change-me"
 
 # Plugin auto-update settings
