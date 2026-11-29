@@ -210,7 +210,10 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _get_client_cert_info(self):
-        cert = self.connection.getpeercert()
+        try:
+            cert = self.connection.getpeercert()
+        except AttributeError:
+            return None
         if not cert:
             return None
         subject = dict(x[0] for x in cert.get("subject", ()))
