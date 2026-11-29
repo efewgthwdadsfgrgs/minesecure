@@ -26,18 +26,20 @@ public class SecureClient {
     private final String serverId;
     private final boolean useMtls;
     private final String pluginBranch;
+    private final boolean debug;
 
     private static final String PUBLIC_KEY_B64 = "MCowBQYDK2VwAyEAl8cVBHSTYbG2ZCZoXel9ZBmF2mzWX8jkuzTcgCSEa/Q=";
     private static final String CLIENT_P12_RESOURCE = "/client.p12";
     private static final String CLIENT_P12_PASS = "changeit";
     private static final String ENDPOINT_CER_RESOURCE = "/endpoint.cer";
 
-    public SecureClient(JavaPlugin plugin, String endpointUrl, String apiKey, String pluginBranch) throws Exception {
+    public SecureClient(JavaPlugin plugin, String endpointUrl, String apiKey, String pluginBranch, boolean debug) throws Exception {
         this.plugin = plugin;
         this.verifyKey = loadPublicKey();
         this.endpointUrl = endpointUrl;
         this.apiKey = apiKey;
         this.pluginBranch = pluginBranch != null && !pluginBranch.isEmpty() ? pluginBranch : "stable";
+        this.debug = debug;
 
         boolean isHttps = endpointUrl.toLowerCase().startsWith("https://");
         boolean privateNetwork = endpointUrl.contains("100.") || endpointUrl.contains("192.168.") || endpointUrl.contains("172.");
@@ -49,24 +51,42 @@ public class SecureClient {
         } else {
             this.sslSocketFactory = null;
             if (isHttps && !privateNetwork) {
+                if (debug) {
                 plugin.getLogger().info("[MineSecure DEBUG] HTTPS endpoint detected but not on private network; mTLS not required.");
+                }
             }
         }
 
         this.serverId = Bukkit.getPort() + "-" + UUID.randomUUID();
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== SecureClient INIT =====");
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Endpoint URL: " + endpointUrl);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] API Key present: " + (apiKey != null && !apiKey.isEmpty()));
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Use mTLS: " + useMtls);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Update branch: " + pluginBranch);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Server ID: " + serverId);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== SecureClient INIT DONE =====");
+        }
     }
 
     
     private void checkMtlsCompatibility() throws Exception {
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== mTLS COMPATIBILITY CHECK =====");
+        }
 
         InputStream clientP12Stream = getClass().getResourceAsStream(CLIENT_P12_RESOURCE);
         if (clientP12Stream == null) {
@@ -75,7 +95,9 @@ public class SecureClient {
         try {
             KeyStore keyStore = KeyStore.getInstance("PKCS12");
             keyStore.load(clientP12Stream, CLIENT_P12_PASS.toCharArray());
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] Client mTLS certificate (PKCS12) loaded successfully");
+            }
         } finally {
             clientP12Stream.close();
         }
@@ -88,23 +110,37 @@ public class SecureClient {
             CertificateFactory cf = CertificateFactory.getInstance("X.509");
             X509Certificate pinned = (X509Certificate) cf.generateCertificate(endpointCerStream);
             byte[] fp = MessageDigest.getInstance("SHA-256").digest(pinned.getEncoded());
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] Endpoint pinning certificate loaded: fingerprint=" + bytesToHex(fp));
+            }
         } finally {
             endpointCerStream.close();
         }
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] mTLS compatibility check PASSED");
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== mTLS COMPATIBILITY CHECK DONE =====");
+        }
     }
 
     public boolean attestAndAuthorize() throws Exception {
         String nonce = UUID.randomUUID().toString();
         long ts = System.currentTimeMillis();
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== ATTEST START =====");
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Nonce: " + nonce);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Timestamp: " + ts);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Endpoint: " + endpointUrl + "/attest/startup");
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("serverId", serverId);
@@ -117,20 +153,30 @@ public class SecureClient {
         String jarHash = computeJarHash();
         if (jarHash != null) {
             body.put("jar_hash", jarHash);
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] JAR hash: " + jarHash);
+            }
         }
 
         String resp = postJson(endpointUrl + "/attest/startup", toJson(body), nonce);
         Map<String, Object> challenge = parseJson(resp);
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + challenge);
+        }
 
         String payload = (String) challenge.get("payload");
         String signature = (String) challenge.get("signature");
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Payload present: " + (payload != null));
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Signature present: " + (signature != null));
+        }
+        if (debug) {
         if (signature != null) plugin.getLogger().info("[MineSecure DEBUG] Signature length: " + signature.length());
+        }
 
         if (payload == null || signature == null) {
             plugin.getLogger().severe("[MineSecure DEBUG] Endpoint response missing payload/signature: " + resp);
@@ -141,7 +187,9 @@ public class SecureClient {
             plugin.getLogger().severe("[MineSecure DEBUG] Signature verification FAILED!");
             return false;
         }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Signature verified OK");
+        }
 
         Object compatibleObj = challenge.get("compatible");
         if (compatibleObj instanceof Boolean && !((Boolean) compatibleObj)) {
@@ -161,7 +209,9 @@ public class SecureClient {
                 plugin.getLogger().severe("[MineSecure DEBUG] Plugin version " + pluginVersion + " outside enforcer range " + minV + "-" + maxV);
                 return false;
             }
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] Plugin version " + pluginVersion + " within enforcer range " + minV + "-" + maxV);
+            }
         }
 
         Object updateRequiredObj = challenge.get("update_required");
@@ -172,13 +222,21 @@ public class SecureClient {
         String expectedJarHash = challenge.get("expected_jar_hash") != null ? challenge.get("expected_jar_hash").toString() : null;
 
         if (jarHashRequired) {
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] Enforcer requires JAR hash verification");
+            }
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] Expected JAR hash: " + expectedJarHash);
+            }
         }
 
         if (updateRequired && latestVersion != null && downloadUrl != null) {
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] Plugin is outdated. Current: " + pluginVersion + ", Latest: " + latestVersion);
+            }
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] Download URL: " + downloadUrl);
+            }
             try {
                 boolean updated = downloadAndReplacePlugin(downloadUrl, latestVersion);
                 if (updated) {
@@ -197,15 +255,23 @@ public class SecureClient {
         }
 
         Boolean authorized = (Boolean) challenge.get("authorized");
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Authorized field: " + authorized);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== ATTEST COMPLETE =====");
+        }
         return authorized != null && authorized;
     }
 
     
     private boolean downloadAndReplacePlugin(String downloadUrl, String latestVersion) throws Exception {
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== PLUGIN AUTO-UPDATE =====");
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Downloading from: " + downloadUrl);
+        }
 
         String fullUrl = downloadUrl;
         if (downloadUrl.startsWith("/")) {
@@ -224,7 +290,9 @@ public class SecureClient {
         conn.setDoInput(true);
 
         int code = conn.getResponseCode();
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Download response code: " + code);
+        }
         if (code != 200) {
             String body = readAll(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
             conn.disconnect();
@@ -235,9 +303,15 @@ public class SecureClient {
         File backupJar = new File(currentJar.getParentFile(), currentJar.getName() + ".bak." + System.currentTimeMillis());
         File newJar = new File(currentJar.getParentFile(), "MineSecure-" + latestVersion + "-secure.jar");
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Current JAR: " + currentJar.getAbsolutePath());
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Backup JAR: " + backupJar.getAbsolutePath());
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] New JAR: " + newJar.getAbsolutePath());
+        }
 
         try (InputStream is = conn.getInputStream();
              FileOutputStream fos = new FileOutputStream(newJar)) {
@@ -254,7 +328,9 @@ public class SecureClient {
                 plugin.getLogger().severe("[MineSecure DEBUG] Failed to delete old JAR: " + currentJar.getAbsolutePath());
                 return false;
             }
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] Deleted old JAR: " + currentJar.getName());
+            }
         }
 
         if (!newJar.renameTo(currentJar)) {
@@ -262,8 +338,12 @@ public class SecureClient {
             return false;
         }
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Plugin auto-update complete. Old JAR deleted, new JAR in place.");
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== PLUGIN AUTO-UPDATE DONE =====");
+        }
         return true;
     }
 
@@ -323,12 +403,24 @@ public class SecureClient {
         String nonce = UUID.randomUUID().toString();
         long ts = System.currentTimeMillis();
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== REQUEST BAN START =====");
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Nonce: " + nonce);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Target: " + target);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Reason: " + reason);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Banner: " + banner);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Endpoint: " + endpointUrl + "/v1/ban");
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("action", "ban");
@@ -342,28 +434,40 @@ public class SecureClient {
         String resp = postJson(endpointUrl + "/v1/ban", toJson(body), nonce);
         Map<String, Object> result = parseJson(resp);
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + result);
+        }
 
         boolean approved = (Boolean) result.getOrDefault("approved", false);
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Approved: " + approved);
+        }
 
         if (!approved) {
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] Ban denied by endpoint");
+            }
             return null;
         }
 
         String signedPayload = (String) result.get("payload");
         String signature = (String) result.get("signature");
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Payload present: " + (signedPayload != null));
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Signature present: " + (signature != null));
+        }
 
         if (!verifySignature(signedPayload, signature)) {
             plugin.getLogger().severe("[MineSecure DEBUG] Ban order signature INVALID!");
             Bukkit.getPluginManager().disablePlugin(plugin);
             return null;
         }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Ban signature verified OK");
+        }
 
         Map<String, Object> order = parseJson(signedPayload);
         long expiresAt = 0;
@@ -373,7 +477,9 @@ public class SecureClient {
         }
 
         BanOrder bo = new BanOrder((String) order.get("banId"), (String) order.get("target"), expiresAt);
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== REQUEST BAN COMPLETE =====");
+        }
         return bo;
     }
 
@@ -381,9 +487,15 @@ public class SecureClient {
         String nonce = UUID.randomUUID().toString();
         long ts = System.currentTimeMillis();
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== REQUEST UNBAN START =====");
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Nonce: " + nonce);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Target: " + target);
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("action", "unban");
@@ -395,11 +507,17 @@ public class SecureClient {
         String resp = postJson(endpointUrl + "/v1/unban", toJson(body), nonce);
         Map<String, Object> result = parseJson(resp);
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + result);
+        }
 
         boolean ok = (Boolean) result.getOrDefault("approved", false);
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Unban result: " + ok);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== REQUEST UNBAN COMPLETE =====");
+        }
         return ok;
     }
 
@@ -407,9 +525,15 @@ public class SecureClient {
         String nonce = UUID.randomUUID().toString();
         long ts = System.currentTimeMillis();
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== CHECK BAN START =====");
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Nonce: " + nonce);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Target: " + target);
+        }
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("action", "check");
@@ -421,43 +545,65 @@ public class SecureClient {
         String resp = postJson(endpointUrl + "/v1/check", toJson(body), nonce);
         Map<String, Object> result = parseJson(resp);
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + result);
+        }
 
         Boolean banned = (Boolean) result.getOrDefault("banned", false);
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Ban check result: " + banned);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== CHECK BAN COMPLETE =====");
+        }
         return banned;
     }
 
     public void shutdown() {
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] SecureClient shutdown");
+        }
     }
 
     
 
     private PublicKey loadPublicKey() throws Exception {
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Loading public key...");
+        }
         byte[] keyBytes = Base64.getDecoder().decode(PUBLIC_KEY_B64);
         X509EncodedKeySpec spec = new X509EncodedKeySpec(keyBytes);
         PublicKey key = KeyFactory.getInstance("Ed25519").generatePublic(spec);
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Public key loaded: " + key.getAlgorithm());
+        }
         return key;
     }
 
     private boolean verifySignature(String payload, String signatureB64) throws Exception {
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Verifying signature...");
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Payload: " + payload);
+        }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Signature length: " + (signatureB64 != null ? signatureB64.length() : "null"));
+        }
         Signature sig = Signature.getInstance("Ed25519");
         sig.initVerify(verifyKey);
         sig.update(payload.getBytes(StandardCharsets.UTF_8));
         boolean result = sig.verify(Base64.getDecoder().decode(signatureB64));
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Signature valid: " + result);
+        }
         return result;
     }
 
     private SSLSocketFactory buildSslContext() throws Exception {
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Building SSL context...");
+        }
         InputStream clientP12Stream = getClass().getResourceAsStream(CLIENT_P12_RESOURCE);
         if (clientP12Stream == null) {
             throw new IOException("Embedded resource not found: " + CLIENT_P12_RESOURCE);
@@ -465,7 +611,9 @@ public class SecureClient {
         KeyStore keyStore = KeyStore.getInstance("PKCS12");
         keyStore.load(clientP12Stream, CLIENT_P12_PASS.toCharArray());
         clientP12Stream.close();
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Client keystore loaded");
+        }
 
         KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         kmf.init(keyStore, CLIENT_P12_PASS.toCharArray());
@@ -492,13 +640,19 @@ public class SecureClient {
                     MessageDigest md = MessageDigest.getInstance("SHA-256");
                     byte[] serverFingerprint = md.digest(serverCertDER);
                     byte[] pinnedFingerprint = md.digest(pinned.getEncoded());
+                    if (debug) {
                     plugin.getLogger().info("[MineSecure DEBUG] Pinned cert fingerprint: " + bytesToHex(pinnedFingerprint));
+                    }
+                    if (debug) {
                     plugin.getLogger().info("[MineSecure DEBUG] Server cert fingerprint: " + bytesToHex(serverFingerprint));
+                    }
                     if (!MessageDigest.isEqual(serverFingerprint, pinnedFingerprint)) {
                         plugin.getLogger().severe("[MineSecure DEBUG] Fingerprint MISMATCH!");
                         throw new CertificateException("Fingerprint mismatch");
                     }
+                    if (debug) {
                     plugin.getLogger().info("[MineSecure DEBUG] Fingerprint MATCH");
+                    }
                 } catch (NoSuchAlgorithmException e) {
                     throw new CertificateException(e);
                 }
@@ -513,7 +667,9 @@ public class SecureClient {
         SSLContext ctx = SSLContext.getInstance("TLS");
         ctx.init(kmf.getKeyManagers(), new TrustManager[]{trustManager}, null);
         HttpsURLConnection.setDefaultHostnameVerifier((hostname, session) -> true);
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] SSL context built successfully");
+        }
         return ctx.getSocketFactory();
     }
 
@@ -535,7 +691,9 @@ public class SecureClient {
         if (jsonBody == null) {
             throw new IOException("JSON body is null");
         }
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] HTTP POST: " + urlStr);
+        }
         URL url = new URL(urlStr);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
 
@@ -545,7 +703,9 @@ public class SecureClient {
 
         if (apiKey != null && !apiKey.isEmpty()) {
             conn.setRequestProperty("X-API-Key", apiKey);
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] API key header set");
+            }
         }
 
         conn.setRequestMethod("POST");
@@ -560,12 +720,16 @@ public class SecureClient {
         try {
             is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
         } catch (Exception e) {
+            if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] Could not get response stream: " + e.getMessage());
+            }
         }
         String body = readAll(is);
         conn.disconnect();
 
+        if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] HTTP response code: " + code);
+        }
 
         if (code != 200) {
             throw new IOException("HTTP " + code + ": " + body);

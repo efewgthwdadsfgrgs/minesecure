@@ -23,6 +23,7 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
 
     private SecureClient security;
     private boolean authorized = false;
+    private boolean debug = false;
 
     private static final String DEFAULT_ENDPOINT_URL = "https://minesecure.onrender.com";
     private static final String DEFAULT_API_KEY = "minesecure-api-key-change-me";
@@ -35,7 +36,9 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         String endpointUrl = getConfig().getString("security.endpoint", DEFAULT_ENDPOINT_URL);
         String apiKey = getConfig().getString("security.apiKey", DEFAULT_API_KEY);
         String updateBranch = getConfig().getString("updates.branch", "stable");
+        debug = getConfig().getBoolean("security.debug", false);
 
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] ===== ON ENABLE START =====");
         getLogger().info("[MineSecure DEBUG] Endpoint URL: " + endpointUrl);
         getLogger().info("[MineSecure DEBUG] API Key present: " + (apiKey != null && !apiKey.isEmpty()));
@@ -43,12 +46,17 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         getLogger().info("[MineSecure DEBUG] Plugin name: " + getName());
         getLogger().info("[MineSecure DEBUG] Plugin version: " + getDescription().getVersion());
         getLogger().info("[MineSecure DEBUG] Server port: " + Bukkit.getPort());
+        }
 
         try {
-            security = new SecureClient(this, endpointUrl, apiKey, updateBranch);
+            security = new SecureClient(this, endpointUrl, apiKey, updateBranch, debug);
+            if (debug) {
             getLogger().info("[MineSecure DEBUG] SecureClient created successfully");
+            }
             authorized = security.attestAndAuthorize();
+            if (debug) {
             getLogger().info("[MineSecure DEBUG] Attestation result: " + authorized);
+            }
         } catch (Exception e) {
             getLogger().severe("[MineSecure DEBUG] Security initialization FAILED: " + e.getMessage());
             e.printStackTrace();
@@ -66,34 +74,48 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         getCommand("minesecure").setTabCompleter(this);
         getServer().getPluginManager().registerEvents(new BanListener(this), this);
 
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] MineSecure enabled and authorized.");
         getLogger().info("[MineSecure DEBUG] ===== ON ENABLE COMPLETE =====");
+        }
     }
 
     @Override
     public void onDisable() {
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] Disabling MineSecure...");
+        }
         if (security != null) {
             security.shutdown();
         }
         Bukkit.getScheduler().cancelTasks(this);
         HandlerList.unregisterAll(this);
         instance = null;
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] MineSecure disabled.");
+        }
     }
 
     public static MineSecure getPlugin() {
         return instance;
     }
 
+    public boolean isDebug() {
+        return debug;
+    }
+
     public String getServerId() {
         String sid = String.valueOf(Bukkit.getPort()) + "-" + UUID.randomUUID();
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] getServerId: " + sid);
+        }
         return sid;
     }
 
     public boolean isAuthorized() {
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] isAuthorized: " + authorized);
+        }
         return authorized;
     }
 
@@ -103,6 +125,7 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
 
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] ===== onCommand CALLED =====");
         getLogger().info("[MineSecure DEBUG] Sender: " + sender.getName());
         getLogger().info("[MineSecure DEBUG] Command: " + cmd.getName());
@@ -110,6 +133,7 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         getLogger().info("[MineSecure DEBUG] Args: " + (args != null ? String.join(" ", args) : "null"));
         getLogger().info("[MineSecure DEBUG] Args length: " + (args != null ? args.length : "null"));
         getLogger().info("[MineSecure DEBUG] Authorized: " + authorized);
+        }
 
         if (!authorized) {
             getLogger().info("[MineSecure DEBUG] Not authorized, rejecting command");
@@ -118,50 +142,72 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         }
 
         if (args.length < 1) {
+            if (debug) {
             getLogger().info("[MineSecure DEBUG] No subcommand provided");
+            }
             sendUsage(sender);
             return true;
         }
 
         String sub = args[0].toLowerCase();
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] Subcommand: " + sub);
+        }
 
         switch (sub) {
             case "ban":
+                if (debug) {
                 getLogger().info("[MineSecure DEBUG] Routing to handleBan");
+                }
                 handleBan(sender, args);
                 break;
             case "unban":
+                if (debug) {
                 getLogger().info("[MineSecure DEBUG] Routing to handleUnban");
+                }
                 handleUnban(sender, args);
                 break;
             case "check":
+                if (debug) {
                 getLogger().info("[MineSecure DEBUG] Routing to handleCheck");
+                }
                 handleCheck(sender, args);
                 break;
             default:
+                if (debug) {
                 getLogger().info("[MineSecure DEBUG] Unknown subcommand: " + sub);
+                }
                 sendUsage(sender);
         }
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] ===== onCommand COMPLETE =====");
+        }
         return true;
     }
 
     private void handleBan(CommandSender sender, String[] args) {
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] ===== handleBan START =====");
         getLogger().info("[MineSecure DEBUG] Sender: " + sender.getName());
         getLogger().info("[MineSecure DEBUG] Args: " + (args != null ? String.join(" ", args) : "null"));
         getLogger().info("[MineSecure DEBUG] Args length: " + (args != null ? args.length : "null"));
+        }
 
         if (!sender.hasPermission("minesecure.ban")) {
+            if (debug) {
             getLogger().info("[MineSecure DEBUG] No permission: minesecure.ban");
+            }
             sender.sendMessage("§cNo permission.");
             return;
         }
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] Permission check passed");
+        }
 
         if (args.length < 2) {
+            if (debug) {
             getLogger().info("[MineSecure DEBUG] Missing target argument");
+            }
             sendUsage(sender);
             return;
         }
@@ -170,58 +216,84 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         String reason = args.length > 2 ? String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length)) : "Banned by staff";
         String banner = sender instanceof Player ? ((Player) sender).getName() : "CONSOLE";
 
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] Target: " + target);
         getLogger().info("[MineSecure DEBUG] Reason: " + reason);
         getLogger().info("[MineSecure DEBUG] Banner: " + banner);
+        }
 
         new Thread(() -> {
+            if (debug) {
             getLogger().info("[MineSecure DEBUG] [BanThread] Starting ban request thread");
+            }
             try {
+                if (debug) {
                 getLogger().info("[MineSecure DEBUG] [BanThread] Calling security.requestBan...");
+                }
                 SecureClient.BanOrder order = security.requestBan(target, reason, banner);
+                if (debug) {
                 getLogger().info("[MineSecure DEBUG] [BanThread] Request returned: " + (order != null ? "SUCCESS (banId=" + order.banId + ")" : "NULL/DENIED"));
+                }
 
                 if (order == null) {
+                    if (debug) {
                     getLogger().info("[MineSecure DEBUG] [BanThread] Ban was denied by endpoint");
+                    }
                     sender.sendMessage("§cBan request failed or was denied.");
                     return;
                 }
 
                 Bukkit.getBanList(org.bukkit.BanList.Type.NAME).addBan(target, reason, null, "MineSecure");
                 sender.sendMessage("§aBanned " + target + " (" + order.banId + ")");
+                if (debug) {
                 getLogger().info("[MineSecure DEBUG] [BanThread] Ban applied successfully: " + target + " by " + banner);
+                }
             } catch (Exception e) {
                 getLogger().severe("[MineSecure DEBUG] [BanThread] Exception: " + e.getMessage());
                 e.printStackTrace();
                 sender.sendMessage("§cInternal error.");
             }
         }).start();
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] ===== handleBan thread started =====");
+        }
     }
 
     private void handleUnban(CommandSender sender, String[] args) {
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] ===== handleUnban START =====");
         getLogger().info("[MineSecure DEBUG] Sender: " + sender.getName());
+        }
 
         if (!sender.hasPermission("minesecure.ban")) {
+            if (debug) {
             getLogger().info("[MineSecure DEBUG] No permission: minesecure.ban");
+            }
             sender.sendMessage("§cNo permission.");
             return;
         }
         if (args.length < 2) {
+            if (debug) {
             getLogger().info("[MineSecure DEBUG] Missing target argument");
+            }
             sendUsage(sender);
             return;
         }
 
         String target = args[1];
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] Target: " + target);
+        }
 
         new Thread(() -> {
             try {
+                if (debug) {
                 getLogger().info("[MineSecure DEBUG] [UnbanThread] Calling security.requestUnban...");
+                }
                 boolean ok = security.requestUnban(target);
+                if (debug) {
                 getLogger().info("[MineSecure DEBUG] [UnbanThread] Unban result: " + ok);
+                }
                 if (ok) {
                     Bukkit.getBanList(org.bukkit.BanList.Type.NAME).pardon(target);
                     sender.sendMessage("§aUnbanned " + target);
@@ -237,22 +309,32 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
     }
 
     private void handleCheck(CommandSender sender, String[] args) {
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] ===== handleCheck START =====");
         getLogger().info("[MineSecure DEBUG] Args: " + (args != null ? String.join(" ", args) : "null"));
+        }
 
         if (args.length < 2) {
+            if (debug) {
             getLogger().info("[MineSecure DEBUG] Missing target argument");
+            }
             sendUsage(sender);
             return;
         }
 
         String target = args[1];
+        if (debug) {
         getLogger().info("[MineSecure DEBUG] Checking ban for: " + target);
+        }
         new Thread(() -> {
             try {
+                if (debug) {
                 getLogger().info("[MineSecure DEBUG] [CheckThread] Calling security.checkBan...");
+                }
                 Boolean isBanned = security.checkBan(target);
+                if (debug) {
                 getLogger().info("[MineSecure DEBUG] [CheckThread] Result: " + isBanned);
+                }
                 if (isBanned == null || !isBanned) {
                     sender.sendMessage("§a" + target + " is not banned.");
                 } else {
