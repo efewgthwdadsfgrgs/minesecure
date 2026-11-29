@@ -184,8 +184,10 @@ public class SecureClient {
             try {
                 boolean updated = downloadAndReplacePlugin(downloadUrl, latestVersion);
                 if (updated) {
-                    plugin.getLogger().info("[MineSecure DEBUG] Plugin updated successfully. Restart required.");
-                    return false; // Signal restart so the new JAR loads
+                    plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update complete. Killing server process for restart...");
+                    // Give the log a moment to flush, then kill the JVM so the server wrapper restarts it
+                    try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+                    Runtime.getRuntime().halt(0);
                 } else {
                     plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update failed");
                     return false;
@@ -249,21 +251,22 @@ public class SecureClient {
         }
         conn.disconnect();
 
-        // Back up old jar and replace
+        // Delete old jar
         if (currentJar.exists()) {
-            if (!currentJar.renameTo(backupJar)) {
-                plugin.getLogger().severe("[MineSecure DEBUG] Failed to back up old JAR");
+            if (!currentJar.delete()) {
+                plugin.getLogger().severe("[MineSecure DEBUG] Failed to delete old JAR: " + currentJar.getAbsolutePath());
                 return false;
             }
+            plugin.getLogger().info("[MineSecure DEBUG] Deleted old JAR: " + currentJar.getName());
         }
+
+        // Move new jar into place
         if (!newJar.renameTo(currentJar)) {
             plugin.getLogger().severe("[MineSecure DEBUG] Failed to replace JAR with new version");
-            // Try to restore backup
-            backupJar.renameTo(currentJar);
             return false;
         }
 
-        plugin.getLogger().info("[MineSecure DEBUG] Plugin auto-update complete. Old JAR backed up as: " + backupJar.getName());
+        plugin.getLogger().info("[MineSecure DEBUG] Plugin auto-update complete. Old JAR deleted, new JAR in place.");
         plugin.getLogger().info("[MineSecure DEBUG] ===== PLUGIN AUTO-UPDATE DONE =====");
         return true;
     }
@@ -626,7 +629,6 @@ public class SecureClient {
             }
             i++;
             while (i < json.length() && (json.charAt(i) == ':' || json.charAt(i) == ' ' || json.charAt(i) == '\t')) i++;
-            i++;
             while (i < json.length() && (json.charAt(i) == ' ' || json.charAt(i) == '\t')) i++;
             if (i < json.length() && json.charAt(i) == '"') {
                 i++;
