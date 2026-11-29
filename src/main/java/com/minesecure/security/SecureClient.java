@@ -227,7 +227,13 @@ public class SecureClient {
         plugin.getLogger().info("[MineSecure DEBUG] ===== PLUGIN AUTO-UPDATE =====");
         plugin.getLogger().info("[MineSecure DEBUG] Downloading from: " + downloadUrl);
 
-        URL url = new URL(downloadUrl);
+        // If the download URL is relative, prepend the endpoint URL
+        String fullUrl = downloadUrl;
+        if (downloadUrl.startsWith("/")) {
+            fullUrl = endpointUrl + downloadUrl;
+        }
+
+        URL url = new URL(fullUrl);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         if (useMtls && conn instanceof HttpsURLConnection) {
             ((HttpsURLConnection) conn).setSSLSocketFactory(sslSocketFactory);
