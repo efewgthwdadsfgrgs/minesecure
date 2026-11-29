@@ -130,12 +130,9 @@ public class SecureClient {
             plugin.getLogger().info("[MineSecure DEBUG] JAR hash: " + jarHash);
         }
 
-        plugin.getLogger().info("[MineSecure DEBUG] Request body: " + body);
-
         String resp = postJson(endpointUrl + "/attest/startup", toJson(body), nonce);
         Map<String, Object> challenge = parseJson(resp);
 
-        plugin.getLogger().info("[MineSecure DEBUG] Raw response: " + resp);
         plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + challenge);
 
         String payload = (String) challenge.get("payload");
@@ -367,12 +364,9 @@ public class SecureClient {
         body.put("nonce", nonce);
         body.put("ts", ts);
 
-        plugin.getLogger().info("[MineSecure DEBUG] Request body: " + body);
-
         String resp = postJson(endpointUrl + "/v1/ban", toJson(body), nonce);
         Map<String, Object> result = parseJson(resp);
 
-        plugin.getLogger().info("[MineSecure DEBUG] Raw response: " + resp);
         plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + result);
 
         boolean approved = (Boolean) result.getOrDefault("approved", false);
@@ -423,12 +417,9 @@ public class SecureClient {
         body.put("nonce", nonce);
         body.put("ts", ts);
 
-        plugin.getLogger().info("[MineSecure DEBUG] Request body: " + body);
-
         String resp = postJson(endpointUrl + "/v1/unban", toJson(body), nonce);
         Map<String, Object> result = parseJson(resp);
 
-        plugin.getLogger().info("[MineSecure DEBUG] Raw response: " + resp);
         plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + result);
 
         boolean ok = (Boolean) result.getOrDefault("approved", false);
@@ -452,12 +443,9 @@ public class SecureClient {
         body.put("nonce", nonce);
         body.put("ts", ts);
 
-        plugin.getLogger().info("[MineSecure DEBUG] Request body: " + body);
-
         String resp = postJson(endpointUrl + "/v1/check", toJson(body), nonce);
         Map<String, Object> result = parseJson(resp);
 
-        plugin.getLogger().info("[MineSecure DEBUG] Raw response: " + resp);
         plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + result);
 
         Boolean banned = (Boolean) result.getOrDefault("banned", false);
@@ -573,7 +561,6 @@ public class SecureClient {
             throw new IOException("JSON body is null");
         }
         plugin.getLogger().info("[MineSecure DEBUG] HTTP POST: " + urlStr);
-        plugin.getLogger().info("[MineSecure DEBUG] JSON body: " + jsonBody);
         URL url = new URL(urlStr);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
 
