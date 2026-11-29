@@ -2,7 +2,7 @@
 """
 MineSecure Ban Endpoint Server
 Handles mTLS client connections (port 8443) and plain HTTP (port 8081 for Cloudflare Tunnel),
-signs ban orders, and persists everything to Aiven MySQL.
+signs ban orders, and persists everything to MySQL.
 """
 
 import http.server
@@ -32,13 +32,13 @@ CLIENT_CA_FILE = "endpoint_ca.pem"
 # Ed25519 signing key for ban orders
 SIGNING_KEY_FILE = "endpoint_signing_private.pem"
 
-# Aiven MySQL configuration
+# MySQL configuration (all from environment variables)
 MYSQL_CONFIG = {
-    "host": os.environ.get("MYSQL_HOST", "mysql-1ddc950f-tntwild934-2a82.k.aivencloud.com"),
-    "port": int(os.environ.get("MYSQL_PORT", "16939")),
-    "user": os.environ.get("MYSQL_USER", "avnadmin"),
+    "host": os.environ.get("MYSQL_HOST", ""),
+    "port": int(os.environ.get("MYSQL_PORT", "3306")),
+    "user": os.environ.get("MYSQL_USER", ""),
     "password": os.environ.get("MYSQL_PASSWORD", ""),
-    "database": os.environ.get("MYSQL_DATABASE", "defaultdb"),
+    "database": os.environ.get("MYSQL_DATABASE", ""),
     "ssl_verify_cert": False,
     "ssl_verify_identity": False,
     "autocommit": True,
@@ -72,14 +72,6 @@ def version_ok(plugin_version):
     """Check if the plugin version is within the accepted range."""
     v = parse_version(plugin_version)
     return parse_version(MIN_PLUGIN_VERSION) <= v <= parse_version(MAX_PLUGIN_VERSION)
-
-# ==================== LOAD KEYS ====================
-
-with open(SIGNING_KEY_FILE, "rb") as f:
-    signing_key = serialization.load_pem_private_key(f.read(), password=None)
-
-with open(CLIENT_CA_FILE, "rb") as f:
-    client_ca_pem = f.read()
 
 # ==================== DATABASE ====================
 
@@ -144,6 +136,16 @@ def init_db():
         cursor.close()
         conn.close()
 
+# ==================== LOAD KEYS ====================
+
+# Ed25519 signing key for ban orders
+with open(SIGNING_KEY_FILE, "rb") as f:
+    signing_key = serialization.load_pem_private_key(f.read(), password=None)
+
+# CA for verifying client certificates (mTLS)
+with open(CLIENT_CA_FILE, "rb") as f:
+    client_ca_pem = f.read()
+
 # ==================== STATE ====================
 
 nonces = {}
@@ -203,7 +205,7 @@ def log_audit(action, server_id, details):
         audit_log.append(entry)
         if len(audit_log) > 1000:
             audit_log.pop(0)
-    print(f"[AUDIT] {action} server={server_id} {json.dumps(details)}")
+        print(f"[AUDIT] {action} server={server_id} {json.dumps(details)}")
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
@@ -340,8 +342,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                     "min_version": MIN_PLUGIN_VERSION,
                     "max_version": MAX_PLUGIN_VERSION,
                     "server_version": CURRENT_SERVER_VERSION,
-                    "authorized": False,
-                    "compatible": False,
                 })
                 return
 
@@ -364,22 +364,19 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             })
 
             self._send_json(200, {
-                "payload": payload_str,
-                "signature": signature,
                 "authorized": True,
                 "approved": True,
                 "compatible": True,
+                "server_id": server_id,
                 "server_version": CURRENT_SERVER_VERSION,
                 "min_plugin_version": MIN_PLUGIN_VERSION,
                 "max_plugin_version": MAX_PLUGIN_VERSION,
-                "server_id": server_id,
                 "plugin": plugin_name,
                 "version": version,
                 "nonce": nonce,
                 "ts": str(int(time.time() * 1000)),
-                "files": [],
-                "report_url": "",
-                "ttl": 300000,
+                "payload": payload_str,
+                "signature": signature,
             })
             return
 
@@ -449,7 +446,8 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
             self._send_json(200, {
                 "approved": True,
-                "payload": payload_str,
+                "ban_id": ban_id,
+                "target": target,
                 "signature": signature,
             })
             return
@@ -544,51 +542,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print("Initializing database...")
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS nonces (
-            nonce VARCHAR(64) PRIMARY KEY,
-            server_id VARCHAR(128) NOT NULL,
-            ts BIGINT NOT NULL,
-            used TINYINT(1) NOT NULL DEFAULT 0
-        )
-    """)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS rate_limits (
-            server_id VARCHAR(128) PRIMARY KEY,
-            count INT NOT NULL DEFAULT 0,
-            start_ts BIGINT NOT NULL
-        )
-    """)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS audit_log (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            timestamp BIGINT NOT NULL,
-            action VARCHAR(64) NOT NULL,
-            server_id VARCHAR(128) NOT NULL,
-            details JSON,
-            INDEX idx_timestamp (timestamp),
-            INDEX idx_server (server_id),
-            INDEX idx_action (action)
-        )
-    """)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS bans (
-            ban_id VARCHAR(64) PRIMARY KEY,
-            server_id VARCHAR(128) NOT NULL,
-            target VARCHAR(64) NOT NULL,
-            reason TEXT,
-            banner VARCHAR(64),
-            expires_at BIGINT NOT NULL,
-            created_at BIGINT NOT NULL,
-            INDEX idx_target (target),
-            INDEX idx_server (server_id)
-        )
-    """)
-    cursor.close()
-    conn.close()
-    print("Database tables initialized.")
+    init_db()
 
     def cleanup_loop():
         while True:
@@ -613,7 +567,7 @@ if __name__ == "__main__":
     https_thread.start()
     print(f"HTTPS+mTLS server listening on https://{LISTEN_HOST}:8443")
 
-    print(f"MineSecure Endpoint running.")
+    print(f"MineSecure Enforcer running.")
     print(f"  HTTP (no mTLS):  http://{LISTEN_HOST}:{LISTEN_PORT}")
     print(f"  HTTPS + mTLS:    https://{LISTEN_HOST}:8443")
     print(f"  API Key for HTTP: {API_KEY}")
