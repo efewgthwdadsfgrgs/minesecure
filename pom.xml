@@ -24,7 +24,7 @@
         <dependency>
             <groupId>io.papermc.paper</groupId>
             <artifactId>paper-api</artifactId>
-            <version>26.3-R0.1-SNAPSHOT</version>
+            <version>1.20.6-R0.1-SNAPSHOT</version>
             <scope>provided</scope>
         </dependency>
     </dependencies>
@@ -34,6 +34,32 @@
             <resource>
                 <directory>src/main/resources</directory>
                 <filtering>true</filtering>
+                <excludes>
+                    <exclude>*.p12</exclude>
+                    <exclude>*.cer</exclude>
+                    <exclude>*.pem</exclude>
+                    <exclude>*.jar</exclude>
+                    <exclude>*.class</exclude>
+                    <exclude>*.png</exclude>
+                    <exclude>*.jpg</exclude>
+                    <exclude>*.gif</exclude>
+                    <exclude>*.ico</exclude>
+                </excludes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <includes>
+                    <include>*.p12</include>
+                    <include>*.cer</include>
+                    <include>*.pem</include>
+                    <include>*.jar</include>
+                    <include>*.class</include>
+                    <include>*.png</include>
+                    <include>*.jpg</include>
+                    <include>*.gif</include>
+                    <include>*.ico</include>
+                </includes>
             </resource>
         </resources>
         <plugins>
