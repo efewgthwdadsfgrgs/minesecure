@@ -61,10 +61,14 @@ CURRENT_SERVER_VERSION = "2.0.1"
 
 
 def parse_version(version_str):
-    """Parse a version string like '2.0.1' into a tuple of ints for comparison."""
+    """Parse a version string like '2.0.1' or '2.0.1-secure' into a tuple of ints."""
     try:
         parts = version_str.strip().split(".")
-        return tuple(int(p) for p in parts)
+        clean = []
+        for p in parts:
+            digits = "".join(ch for ch in p if ch.isdigit())
+            clean.append(int(digits) if digits else 0)
+        return tuple(clean)
     except (ValueError, AttributeError):
         return (0, 0, 0)
 
