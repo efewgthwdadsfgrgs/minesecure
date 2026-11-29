@@ -71,7 +71,6 @@ audit_log = []
 nonces_lock = threading.Lock()
 rate_lock = threading.Lock()
 audit_lock = threading.Lock()
-db_initialized = False
 
 # ==================== HELPERS ====================
 
@@ -210,10 +209,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _get_client_cert_info(self):
-        try:
-            cert = self.connection.getpeercert()
-        except AttributeError:
-            return None
+        cert = self.connection.getpeercert()
         if not cert:
             return None
         subject = dict(x[0] for x in cert.get("subject", ()))
@@ -274,12 +270,13 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             })
 
             self._send_json(200, {
-                "payload": payload_str,
+                "approved": True,
+                "server_id": server_id,
+                "nonce": nonce,
+                "ts": str(int(time.time() * 1000)),
+                "plugin": plugin_name,
+                "version": version,
                 "signature": signature,
-                "authorized": True,
-                "files": [],
-                "report_url": "",
-                "ttl": 300000,
             })
             return
 
@@ -349,7 +346,8 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
             self._send_json(200, {
                 "approved": True,
-                "payload": payload_str,
+                "ban_id": ban_id,
+                "target": target,
                 "signature": signature,
             })
             return
@@ -444,55 +442,51 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print("Initializing database...")
-    try:
-        conn = get_db_connection()
-        cursor = conn.cursor()
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS nonces (
-                nonce VARCHAR(64) PRIMARY KEY,
-                server_id VARCHAR(128) NOT NULL,
-                ts BIGINT NOT NULL,
-                used TINYINT(1) NOT NULL DEFAULT 0
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS rate_limits (
-                server_id VARCHAR(128) PRIMARY KEY,
-                count INT NOT NULL DEFAULT 0,
-                start_ts BIGINT NOT NULL
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS audit_log (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                timestamp BIGINT NOT NULL,
-                action VARCHAR(64) NOT NULL,
-                server_id VARCHAR(128) NOT NULL,
-                details JSON,
-                INDEX idx_timestamp (timestamp),
-                INDEX idx_server (server_id),
-                INDEX idx_action (action)
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS bans (
-                ban_id VARCHAR(64) PRIMARY KEY,
-                server_id VARCHAR(128) NOT NULL,
-                target VARCHAR(64) NOT NULL,
-                reason TEXT,
-                banner VARCHAR(64),
-                expires_at BIGINT NOT NULL,
-                created_at BIGINT NOT NULL,
-                INDEX idx_target (target),
-                INDEX idx_server (server_id)
-            )
-        """)
-        cursor.close()
-        conn.close()
-        print("Database tables initialized.")
-    except Exception as e:
-        print(f"Database init failed: {e}")
-        print("Database will be available on first use.")
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS nonces (
+            nonce VARCHAR(64) PRIMARY KEY,
+            server_id VARCHAR(128) NOT NULL,
+            ts BIGINT NOT NULL,
+            used TINYINT(1) NOT NULL DEFAULT 0
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS rate_limits (
+            server_id VARCHAR(128) PRIMARY KEY,
+            count INT NOT NULL DEFAULT 0,
+            start_ts BIGINT NOT NULL
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS audit_log (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            timestamp BIGINT NOT NULL,
+            action VARCHAR(64) NOT NULL,
+            server_id VARCHAR(128) NOT NULL,
+            details JSON,
+            INDEX idx_timestamp (timestamp),
+            INDEX idx_server (server_id),
+            INDEX idx_action (action)
+        )
+    """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS bans (
+            ban_id VARCHAR(64) PRIMARY KEY,
+            server_id VARCHAR(128) NOT NULL,
+            target VARCHAR(64) NOT NULL,
+            reason TEXT,
+            banner VARCHAR(64),
+            expires_at BIGINT NOT NULL,
+            created_at BIGINT NOT NULL,
+            INDEX idx_target (target),
+            INDEX idx_server (server_id)
+        )
+    """)
+    cursor.close()
+    conn.close()
+    print("Database tables initialized.")
 
     def cleanup_loop():
         while True:
