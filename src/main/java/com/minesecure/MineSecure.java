@@ -35,16 +35,19 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
 
         String endpointUrl = getConfig().getString("security.endpoint", DEFAULT_ENDPOINT_URL);
         String apiKey = getConfig().getString("security.apiKey", DEFAULT_API_KEY);
+        // Update branch: "stable" = normal automatic updates (default), "dev" = opt-in dev builds
+        String updateBranch = getConfig().getString("updates.branch", "stable");
 
         getLogger().info("[MineSecure DEBUG] ===== ON ENABLE START =====");
         getLogger().info("[MineSecure DEBUG] Endpoint URL: " + endpointUrl);
         getLogger().info("[MineSecure DEBUG] API Key present: " + (apiKey != null && !apiKey.isEmpty()));
+        getLogger().info("[MineSecure DEBUG] Update branch: " + updateBranch);
         getLogger().info("[MineSecure DEBUG] Plugin name: " + getName());
         getLogger().info("[MineSecure DEBUG] Plugin version: " + getDescription().getVersion());
         getLogger().info("[MineSecure DEBUG] Server port: " + Bukkit.getPort());
 
         try {
-            security = new SecureClient(this, endpointUrl, apiKey);
+            security = new SecureClient(this, endpointUrl, apiKey, updateBranch);
             getLogger().info("[MineSecure DEBUG] SecureClient created successfully");
             authorized = security.attestAndAuthorize();
             getLogger().info("[MineSecure DEBUG] Attestation result: " + authorized);
