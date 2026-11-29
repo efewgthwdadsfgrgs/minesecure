@@ -53,6 +53,89 @@ NONCE_TTL_SECONDS = 300
 # API key for HTTP connections
 API_KEY = os.environ.get("API_KEY", "minesecure-api-key-change-me")
 
+# Plugin version compatibility
+MIN_PLUGIN_VERSION = "2.0.0"
+MAX_PLUGIN_VERSION = "2.0.1"
+CURRENT_SERVER_VERSION = "2.0.1"
+
+
+def parse_version(version_str):
+    """Parse a version string like '2.0.1' into a tuple of ints for comparison."""
+    try:
+        parts = version_str.strip().split(".")
+        return tuple(int(p) for p in parts)
+    except (ValueError, AttributeError):
+        return (0, 0, 0)
+
+
+def version_ok(plugin_version):
+    """Check if the plugin version is within the accepted range."""
+    v = parse_version(plugin_version)
+    return parse_version(MIN_PLUGIN_VERSION) <= v <= parse_version(MAX_PLUGIN_VERSION)
+
+# ==================== DATABASE ====================
+
+def get_db_connection():
+    return mysql.connector.connect(
+        host=MYSQL_CONFIG["host"],
+        port=MYSQL_CONFIG["port"],
+        user=MYSQL_CONFIG["user"],
+        password=MYSQL_CONFIG["password"],
+        database=MYSQL_CONFIG["database"],
+        ssl_verify_cert=MYSQL_CONFIG["ssl_verify_cert"],
+        ssl_verify_identity=MYSQL_CONFIG["ssl_verify_identity"],
+        autocommit=True,
+    )
+
+def init_db():
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS nonces (
+                nonce VARCHAR(64) PRIMARY KEY,
+                server_id VARCHAR(128) NOT NULL,
+                ts BIGINT NOT NULL,
+                used TINYINT(1) NOT NULL DEFAULT 0
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS rate_limits (
+                server_id VARCHAR(128) PRIMARY KEY,
+                count INT NOT NULL DEFAULT 0,
+                start_ts BIGINT NOT NULL
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                timestamp BIGINT NOT NULL,
+                action VARCHAR(64) NOT NULL,
+                server_id VARCHAR(128) NOT NULL,
+                details JSON,
+                INDEX idx_timestamp (timestamp),
+                INDEX idx_server (server_id),
+                INDEX idx_action (action)
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS bans (
+                ban_id VARCHAR(64) PRIMARY KEY,
+                server_id VARCHAR(128) NOT NULL,
+                target VARCHAR(64) NOT NULL,
+                reason TEXT,
+                banner VARCHAR(64),
+                expires_at BIGINT NOT NULL,
+                created_at BIGINT NOT NULL,
+                INDEX idx_target (target),
+                INDEX idx_server (server_id)
+            )
+        """)
+        print("Database tables initialized.")
+    finally:
+        cursor.close()
+        conn.close()
+
 # ==================== LOAD KEYS ====================
 
 # Ed25519 signing key for ban orders
@@ -251,6 +334,17 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Stale timestamp"})
                 return
 
+            # Version compatibility check
+            if not version_ok(version):
+                log_audit("ATTEST_VERSION_REJECTED", server_id, {"plugin": plugin_name, "version": version, "min": MIN_PLUGIN_VERSION, "max": MAX_PLUGIN_VERSION})
+                self._send_json(426, {
+                    "error": f"Plugin version {version} not compatible with enforcer. Required: {MIN_PLUGIN_VERSION}-{MAX_PLUGIN_VERSION}",
+                    "min_version": MIN_PLUGIN_VERSION,
+                    "max_version": MAX_PLUGIN_VERSION,
+                    "server_version": CURRENT_SERVER_VERSION,
+                })
+                return
+
             store_nonce(nonce, server_id)
 
             if not rate_limit_ok(server_id):
@@ -270,12 +364,18 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             })
 
             self._send_json(200, {
+                "authorized": True,
                 "approved": True,
+                "compatible": True,
                 "server_id": server_id,
-                "nonce": nonce,
-                "ts": str(int(time.time() * 1000)),
+                "server_version": CURRENT_SERVER_VERSION,
+                "min_plugin_version": MIN_PLUGIN_VERSION,
+                "max_plugin_version": MAX_PLUGIN_VERSION,
                 "plugin": plugin_name,
                 "version": version,
+                "nonce": nonce,
+                "ts": str(int(time.time() * 1000)),
+                "payload": payload_str,
                 "signature": signature,
             })
             return
@@ -442,51 +542,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     print("Initializing database...")
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS nonces (
-            nonce VARCHAR(64) PRIMARY KEY,
-            server_id VARCHAR(128) NOT NULL,
-            ts BIGINT NOT NULL,
-            used TINYINT(1) NOT NULL DEFAULT 0
-        )
-    """)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS rate_limits (
-            server_id VARCHAR(128) PRIMARY KEY,
-            count INT NOT NULL DEFAULT 0,
-            start_ts BIGINT NOT NULL
-        )
-    """)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS audit_log (
-            id INT AUTO_INCREMENT PRIMARY KEY,
-            timestamp BIGINT NOT NULL,
-            action VARCHAR(64) NOT NULL,
-            server_id VARCHAR(128) NOT NULL,
-            details JSON,
-            INDEX idx_timestamp (timestamp),
-            INDEX idx_server (server_id),
-            INDEX idx_action (action)
-        )
-    """)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS bans (
-            ban_id VARCHAR(64) PRIMARY KEY,
-            server_id VARCHAR(128) NOT NULL,
-            target VARCHAR(64) NOT NULL,
-            reason TEXT,
-            banner VARCHAR(64),
-            expires_at BIGINT NOT NULL,
-            created_at BIGINT NOT NULL,
-            INDEX idx_target (target),
-            INDEX idx_server (server_id)
-        )
-    """)
-    cursor.close()
-    conn.close()
-    print("Database tables initialized.")
+    init_db()
 
     def cleanup_loop():
         while True:
