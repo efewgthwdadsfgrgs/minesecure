@@ -123,6 +123,13 @@ public class SecureClient {
         body.put("nonce", nonce);
         body.put("ts", ts);
 
+        // Compute SHA-256 of the running JAR for integrity verification
+        String jarHash = computeJarHash();
+        if (jarHash != null) {
+            body.put("jar_hash", jarHash);
+            plugin.getLogger().info("[MineSecure DEBUG] JAR hash: " + jarHash);
+        }
+
         plugin.getLogger().info("[MineSecure DEBUG] Request body: " + body);
 
         String resp = postJson(endpointUrl + "/attest/startup", toJson(body), nonce);
@@ -177,6 +184,13 @@ public class SecureClient {
         boolean updateRequired = updateRequiredObj instanceof Boolean && ((Boolean) updateRequiredObj);
         String latestVersion = challenge.get("latest_version") != null ? challenge.get("latest_version").toString() : null;
         String downloadUrl = challenge.get("download_url") != null ? challenge.get("download_url").toString() : null;
+        boolean jarHashRequired = challenge.get("jar_hash_required") != null && ((Boolean) challenge.get("jar_hash_required"));
+        String expectedJarHash = challenge.get("expected_jar_hash") != null ? challenge.get("expected_jar_hash").toString() : null;
+
+        if (jarHashRequired) {
+            plugin.getLogger().info("[MineSecure DEBUG] Enforcer requires JAR hash verification");
+            plugin.getLogger().info("[MineSecure DEBUG] Expected JAR hash: " + expectedJarHash);
+        }
 
         if (updateRequired && latestVersion != null && downloadUrl != null) {
             plugin.getLogger().info("[MineSecure DEBUG] Plugin is outdated. Current: " + pluginVersion + ", Latest: " + latestVersion);
@@ -292,6 +306,38 @@ public class SecureClient {
         } catch (Exception e) {
             plugin.getLogger().warning("[MineSecure DEBUG] Could not parse version range: " + e.getMessage());
             return true;
+        }
+    }
+
+    /**
+     * Computes the SHA-256 hash of the currently running plugin JAR file.
+     * This is used to prove to the enforcer that the plugin binary is the
+     * real updated file, not a renamed or tampered version.
+     */
+    private String computeJarHash() {
+        try {
+            File jarFile = new File(plugin.getClass().getProtectionDomain().getCodeSource().getLocation().toURI());
+            if (!jarFile.exists()) {
+                plugin.getLogger().warning("[MineSecure DEBUG] JAR file not found: " + jarFile.getAbsolutePath());
+                return null;
+            }
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            try (FileInputStream fis = new FileInputStream(jarFile)) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = fis.read(buffer)) != -1) {
+                    md.update(buffer, 0, read);
+                }
+            }
+            byte[] hashBytes = md.digest();
+            StringBuilder sb = new StringBuilder();
+            for (byte b : hashBytes) {
+                sb.append(String.format("%02x", b));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            plugin.getLogger().warning("[MineSecure DEBUG] Could not compute JAR hash: " + e.getMessage());
+            return null;
         }
     }
 
