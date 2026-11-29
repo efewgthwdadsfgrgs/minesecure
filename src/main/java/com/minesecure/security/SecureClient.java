@@ -552,7 +552,6 @@ public class SecureClient {
         conn.disconnect();
 
         plugin.getLogger().info("[MineSecure DEBUG] HTTP response code: " + code);
-        plugin.getLogger().info("[MineSecure DEBUG] HTTP response body: " + body);
 
         if (code != 200) {
             throw new IOException("HTTP " + code + ": " + body);

@@ -7,6 +7,6 @@ security:
 
 # Plugin auto-update settings
 # branch: "stable" = normal automatic updates (default)
-#         "dev"   = opt-in dev builds (user must set this at the bottom)
+#         "dev"   = opt-in dev builds
 updates:
   branch: "stable"
