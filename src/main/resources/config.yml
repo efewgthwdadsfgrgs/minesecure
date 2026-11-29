@@ -4,3 +4,9 @@
 security:
   endpoint: "https://api.personal-mdm725.online"
   apiKey: "minesecure-api-key-change-me"
+
+# Plugin auto-update settings
+# branch: "stable" = normal automatic updates (default)
+#         "dev"   = opt-in dev builds (user must set this at the bottom)
+updates:
+  branch: "stable"

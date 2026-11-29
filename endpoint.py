@@ -66,6 +66,7 @@ def parse_version(version_str):
         parts = version_str.strip().split(".")
         clean = []
         for p in parts:
+            # Strip non-numeric suffixes (e.g. '1-secure' -> '1')
             digits = "".join(ch for ch in p if ch.isdigit())
             clean.append(int(digits) if digits else 0)
         return tuple(clean)
