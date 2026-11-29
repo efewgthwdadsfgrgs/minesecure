@@ -38,8 +38,20 @@ public class SecureClient {
         this.endpointUrl = endpointUrl;
         this.apiKey = apiKey;
 
-        this.useMtls = endpointUrl.contains("100.") || endpointUrl.contains("192.168.") || endpointUrl.contains("172.");
-        this.sslSocketFactory = useMtls ? buildSslContext() : null;
+        boolean isHttps = endpointUrl.toLowerCase().startsWith("https://");
+        boolean privateNetwork = endpointUrl.contains("100.") || endpointUrl.contains("192.168.") || endpointUrl.contains("172.");
+        // mTLS is only relevant for HTTPS endpoints on private networks
+        this.useMtls = isHttps && privateNetwork;
+
+        if (this.useMtls) {
+            checkMtlsCompatibility();
+            this.sslSocketFactory = buildSslContext();
+        } else {
+            this.sslSocketFactory = null;
+            if (isHttps && !privateNetwork) {
+                plugin.getLogger().info("[MineSecure DEBUG] HTTPS endpoint detected but not on private network; mTLS not required.");
+            }
+        }
 
         this.serverId = Bukkit.getPort() + "-" + UUID.randomUUID();
 
@@ -49,6 +61,46 @@ public class SecureClient {
         plugin.getLogger().info("[MineSecure DEBUG] Use mTLS: " + useMtls);
         plugin.getLogger().info("[MineSecure DEBUG] Server ID: " + serverId);
         plugin.getLogger().info("[MineSecure DEBUG] ===== SecureClient INIT DONE =====");
+    }
+
+    /**
+     * Verifies that the resources required for mTLS (client PKCS#12 cert and
+     * endpoint pinning cert) are present and loadable before attempting a
+     * connection. Fails fast with a clear error if mTLS is required but
+     * cannot be established.
+     */
+    private void checkMtlsCompatibility() throws Exception {
+        plugin.getLogger().info("[MineSecure DEBUG] ===== mTLS COMPATIBILITY CHECK =====");
+
+        // Check client certificate (PKCS#12)
+        InputStream clientP12Stream = getClass().getResourceAsStream(CLIENT_P12_RESOURCE);
+        if (clientP12Stream == null) {
+            throw new IOException("mTLS is required but client certificate resource not found: " + CLIENT_P12_RESOURCE);
+        }
+        try {
+            KeyStore keyStore = KeyStore.getInstance("PKCS12");
+            keyStore.load(clientP12Stream, CLIENT_P12_PASS.toCharArray());
+            plugin.getLogger().info("[MineSecure DEBUG] Client mTLS certificate (PKCS12) loaded successfully");
+        } finally {
+            clientP12Stream.close();
+        }
+
+        // Check endpoint pinning certificate
+        InputStream endpointCerStream = getClass().getResourceAsStream(ENDPOINT_CER_RESOURCE);
+        if (endpointCerStream == null) {
+            throw new IOException("mTLS is required but endpoint pinning certificate resource not found: " + ENDPOINT_CER_RESOURCE);
+        }
+        try {
+            CertificateFactory cf = CertificateFactory.getInstance("X.509");
+            X509Certificate pinned = (X509Certificate) cf.generateCertificate(endpointCerStream);
+            byte[] fp = MessageDigest.getInstance("SHA-256").digest(pinned.getEncoded());
+            plugin.getLogger().info("[MineSecure DEBUG] Endpoint pinning certificate loaded: fingerprint=" + bytesToHex(fp));
+        } finally {
+            endpointCerStream.close();
+        }
+
+        plugin.getLogger().info("[MineSecure DEBUG] mTLS compatibility check PASSED");
+        plugin.getLogger().info("[MineSecure DEBUG] ===== mTLS COMPATIBILITY CHECK DONE =====");
     }
 
     public boolean attestAndAuthorize() throws Exception {
@@ -93,10 +145,49 @@ public class SecureClient {
         }
         plugin.getLogger().info("[MineSecure DEBUG] Signature verified OK");
 
+        // Version compatibility check against enforcer policy
+        Object compatibleObj = challenge.get("compatible");
+        if (compatibleObj instanceof Boolean && !((Boolean) compatibleObj)) {
+            plugin.getLogger().severe("[MineSecure DEBUG] Enforcer reported plugin as INCOMPATIBLE");
+            String minV = challenge.get("min_plugin_version") != null ? challenge.get("min_plugin_version").toString() : "unknown";
+            String maxV = challenge.get("max_plugin_version") != null ? challenge.get("max_plugin_version").toString() : "unknown";
+            String serverV = challenge.get("server_version") != null ? challenge.get("server_version").toString() : "unknown";
+            plugin.getLogger().severe("[MineSecure DEBUG] Required plugin version: " + minV + "-" + maxV + ", enforcer version: " + serverV);
+            return false;
+        }
+
+        // Client-side version range enforcement as defense in depth
+        String pluginVersion = plugin.getDescription().getVersion();
+        String minV = challenge.get("min_plugin_version") != null ? challenge.get("min_plugin_version").toString() : null;
+        String maxV = challenge.get("max_plugin_version") != null ? challenge.get("max_plugin_version").toString() : null;
+        if (minV != null && maxV != null) {
+            if (!versionInRange(pluginVersion, minV, maxV)) {
+                plugin.getLogger().severe("[MineSecure DEBUG] Plugin version " + pluginVersion + " outside enforcer range " + minV + "-" + maxV);
+                return false;
+            }
+            plugin.getLogger().info("[MineSecure DEBUG] Plugin version " + pluginVersion + " within enforcer range " + minV + "-" + maxV);
+        }
+
         Boolean authorized = (Boolean) challenge.get("authorized");
         plugin.getLogger().info("[MineSecure DEBUG] Authorized field: " + authorized);
         plugin.getLogger().info("[MineSecure DEBUG] ===== ATTEST COMPLETE =====");
         return authorized != null && authorized;
+    }
+
+    private boolean versionInRange(String version, String min, String max) {
+        try {
+            String[] vp = version.split("\\.");
+            String[] mp = min.split("\\.");
+            String[] xp = max.split("\\.");
+            int v0 = Integer.parseInt(vp[0]), v1 = Integer.parseInt(vp[1]), v2 = Integer.parseInt(vp[2]);
+            int m0 = Integer.parseInt(mp[0]), m1 = Integer.parseInt(mp[1]), m2 = Integer.parseInt(mp[2]);
+            int x0 = Integer.parseInt(xp[0]), x1 = Integer.parseInt(xp[1]), x2 = Integer.parseInt(xp[2]);
+            return (v0 > m0 || (v0 == m0 && (v1 > m1 || (v1 == m1 && v2 >= m2))))
+                && (v0 < x0 || (v0 == x0 && (v1 < x1 || (v1 == x1 && v2 <= x2))));
+        } catch (Exception e) {
+            plugin.getLogger().warning("[MineSecure DEBUG] Could not parse version range: " + e.getMessage());
+            return true;
+        }
     }
 
     public BanOrder requestBan(String target, String reason, String banner) throws Exception {
