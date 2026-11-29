@@ -27,7 +27,6 @@ public class SecureClient {
     private final boolean useMtls;
     private final String pluginBranch;
 
-    // Embedded Ed25519 public key (SubjectPublicKeyInfo format)
     private static final String PUBLIC_KEY_B64 = "MCowBQYDK2VwAyEAl8cVBHSTYbG2ZCZoXel9ZBmF2mzWX8jkuzTcgCSEa/Q=";
     private static final String CLIENT_P12_RESOURCE = "/client.p12";
     private static final String CLIENT_P12_PASS = "changeit";
@@ -42,7 +41,6 @@ public class SecureClient {
 
         boolean isHttps = endpointUrl.toLowerCase().startsWith("https://");
         boolean privateNetwork = endpointUrl.contains("100.") || endpointUrl.contains("192.168.") || endpointUrl.contains("172.");
-        // mTLS is only relevant for HTTPS endpoints on private networks
         this.useMtls = isHttps && privateNetwork;
 
         if (this.useMtls) {
@@ -66,16 +64,10 @@ public class SecureClient {
         plugin.getLogger().info("[MineSecure DEBUG] ===== SecureClient INIT DONE =====");
     }
 
-    /**
-     * Verifies that the resources required for mTLS (client PKCS#12 cert and
-     * endpoint pinning cert) are present and loadable before attempting a
-     * connection. Fails fast with a clear error if mTLS is required but
-     * cannot be established.
-     */
+    
     private void checkMtlsCompatibility() throws Exception {
         plugin.getLogger().info("[MineSecure DEBUG] ===== mTLS COMPATIBILITY CHECK =====");
 
-        // Check client certificate (PKCS#12)
         InputStream clientP12Stream = getClass().getResourceAsStream(CLIENT_P12_RESOURCE);
         if (clientP12Stream == null) {
             throw new IOException("mTLS is required but client certificate resource not found: " + CLIENT_P12_RESOURCE);
@@ -88,7 +80,6 @@ public class SecureClient {
             clientP12Stream.close();
         }
 
-        // Check endpoint pinning certificate
         InputStream endpointCerStream = getClass().getResourceAsStream(ENDPOINT_CER_RESOURCE);
         if (endpointCerStream == null) {
             throw new IOException("mTLS is required but endpoint pinning certificate resource not found: " + ENDPOINT_CER_RESOURCE);
@@ -123,7 +114,6 @@ public class SecureClient {
         body.put("nonce", nonce);
         body.put("ts", ts);
 
-        // Compute SHA-256 of the running JAR for integrity verification
         String jarHash = computeJarHash();
         if (jarHash != null) {
             body.put("jar_hash", jarHash);
@@ -153,7 +143,6 @@ public class SecureClient {
         }
         plugin.getLogger().info("[MineSecure DEBUG] Signature verified OK");
 
-        // Version compatibility check against enforcer policy
         Object compatibleObj = challenge.get("compatible");
         if (compatibleObj instanceof Boolean && !((Boolean) compatibleObj)) {
             plugin.getLogger().severe("[MineSecure DEBUG] Enforcer reported plugin as INCOMPATIBLE");
@@ -164,7 +153,6 @@ public class SecureClient {
             return false;
         }
 
-        // Client-side version range enforcement as defense in depth
         String pluginVersion = plugin.getDescription().getVersion();
         String minV = challenge.get("min_plugin_version") != null ? challenge.get("min_plugin_version").toString() : null;
         String maxV = challenge.get("max_plugin_version") != null ? challenge.get("max_plugin_version").toString() : null;
@@ -176,7 +164,6 @@ public class SecureClient {
             plugin.getLogger().info("[MineSecure DEBUG] Plugin version " + pluginVersion + " within enforcer range " + minV + "-" + maxV);
         }
 
-        // Auto-update: check if enforcer says we're outdated
         Object updateRequiredObj = challenge.get("update_required");
         boolean updateRequired = updateRequiredObj instanceof Boolean && ((Boolean) updateRequiredObj);
         String latestVersion = challenge.get("latest_version") != null ? challenge.get("latest_version").toString() : null;
@@ -196,7 +183,6 @@ public class SecureClient {
                 boolean updated = downloadAndReplacePlugin(downloadUrl, latestVersion);
                 if (updated) {
                     plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update complete. Killing server process for restart...");
-                    // Give the log a moment to flush, then kill the JVM so the server wrapper restarts it
                     try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
                     Runtime.getRuntime().halt(0);
                 } else {
@@ -216,15 +202,11 @@ public class SecureClient {
         return authorized != null && authorized;
     }
 
-    /**
-     * Downloads a new plugin JAR from the enforcer, backs up the old one,
-     * and replaces it so the next server restart loads the new version.
-     */
+    
     private boolean downloadAndReplacePlugin(String downloadUrl, String latestVersion) throws Exception {
         plugin.getLogger().info("[MineSecure DEBUG] ===== PLUGIN AUTO-UPDATE =====");
         plugin.getLogger().info("[MineSecure DEBUG] Downloading from: " + downloadUrl);
 
-        // If the download URL is relative, prepend the endpoint URL
         String fullUrl = downloadUrl;
         if (downloadUrl.startsWith("/")) {
             fullUrl = endpointUrl + downloadUrl;
@@ -249,7 +231,6 @@ public class SecureClient {
             throw new IOException("HTTP " + code + " downloading plugin: " + body);
         }
 
-        // Current running JAR path
         File currentJar = new File(plugin.getClass().getProtectionDomain().getCodeSource().getLocation().toURI());
         File backupJar = new File(currentJar.getParentFile(), currentJar.getName() + ".bak." + System.currentTimeMillis());
         File newJar = new File(currentJar.getParentFile(), "MineSecure-" + latestVersion + "-secure.jar");
@@ -268,7 +249,6 @@ public class SecureClient {
         }
         conn.disconnect();
 
-        // Delete old jar
         if (currentJar.exists()) {
             if (!currentJar.delete()) {
                 plugin.getLogger().severe("[MineSecure DEBUG] Failed to delete old JAR: " + currentJar.getAbsolutePath());
@@ -277,7 +257,6 @@ public class SecureClient {
             plugin.getLogger().info("[MineSecure DEBUG] Deleted old JAR: " + currentJar.getName());
         }
 
-        // Move new jar into place
         if (!newJar.renameTo(currentJar)) {
             plugin.getLogger().severe("[MineSecure DEBUG] Failed to replace JAR with new version");
             return false;
@@ -312,11 +291,7 @@ public class SecureClient {
         }
     }
 
-    /**
-     * Computes the SHA-256 hash of the currently running plugin JAR file.
-     * This is used to prove to the enforcer that the plugin binary is the
-     * real updated file, not a renamed or tampered version.
-     */
+    
     private String computeJarHash() {
         try {
             File jarFile = new File(plugin.getClass().getProtectionDomain().getCodeSource().getLocation().toURI());
@@ -458,7 +433,7 @@ public class SecureClient {
         plugin.getLogger().info("[MineSecure DEBUG] SecureClient shutdown");
     }
 
-    /* ---------- crypto ---------- */
+    
 
     private PublicKey loadPublicKey() throws Exception {
         plugin.getLogger().info("[MineSecure DEBUG] Loading public key...");
@@ -551,7 +526,7 @@ public class SecureClient {
         return cert;
     }
 
-    /* ---------- networking ---------- */
+    
 
     private String postJson(String urlStr, String jsonBody, String expectedNonce) throws Exception {
         if (urlStr == null || urlStr.isEmpty()) {
@@ -608,7 +583,7 @@ public class SecureClient {
         return sb.toString();
     }
 
-    /* ---------- JSON ---------- */
+    
 
     private String toJson(Map<String, Object> m) {
         StringBuilder sb = new StringBuilder("{");

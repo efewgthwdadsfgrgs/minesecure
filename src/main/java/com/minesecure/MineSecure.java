@@ -24,7 +24,6 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
     private SecureClient security;
     private boolean authorized = false;
 
-    // Defaults - overridden by config.yml if present
     private static final String DEFAULT_ENDPOINT_URL = "https://minesecure.onrender.com";
     private static final String DEFAULT_API_KEY = "minesecure-api-key-change-me";
 
@@ -35,7 +34,6 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
 
         String endpointUrl = getConfig().getString("security.endpoint", DEFAULT_ENDPOINT_URL);
         String apiKey = getConfig().getString("security.apiKey", DEFAULT_API_KEY);
-        // Update branch: "stable" = normal automatic updates (default), "dev" = opt-in dev builds
         String updateBranch = getConfig().getString("updates.branch", "stable");
 
         getLogger().info("[MineSecure DEBUG] ===== ON ENABLE START =====");

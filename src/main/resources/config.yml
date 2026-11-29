@@ -1,12 +1,7 @@
-# MineSecure Configuration
-# Edit these values for your server:
 
 security:
   endpoint: "https://minesecure.onrender.com"
   apiKey: "minesecure-api-key-change-me"
 
-# Plugin auto-update settings
-# branch: "stable" = normal automatic updates (default)
-#         "dev"   = opt-in dev builds
 updates:
   branch: "stable"

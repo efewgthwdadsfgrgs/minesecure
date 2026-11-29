@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 MineSecure Ban Endpoint Server
 Handles mTLS client connections (port 8443) and plain HTTP (port 8081 for Cloudflare Tunnel),
@@ -18,22 +17,17 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, PrivateFormat, NoEncryption
 
-# ==================== CONFIGURATION ====================
 
 LISTEN_HOST = "0.0.0.0"
 LISTEN_PORT = 8081
 
-# TLS certificate for HTTPS
 TLS_CERT_FILE = "endpoint_tls_cert.pem"
 TLS_KEY_FILE = "endpoint_tls_key.pem"
 
-# CA for verifying client certificates (mTLS)
 CLIENT_CA_FILE = "endpoint_ca.pem"
 
-# Ed25519 signing key for ban orders
 SIGNING_KEY_FILE = "endpoint_signing_private.pem"
 
-# MySQL configuration (all from environment variables)
 MYSQL_CONFIG = {
     "host": os.environ.get("MYSQL_HOST", ""),
     "port": int(os.environ.get("MYSQL_PORT", "3306")),
@@ -45,16 +39,12 @@ MYSQL_CONFIG = {
     "autocommit": True,
 }
 
-# Rate limiting: max requests per minute per server ID
 RATE_LIMIT_PER_MIN = 10
 
-# Nonce expiry in seconds
 NONCE_TTL_SECONDS = 300
 
-# API key for HTTP connections
 API_KEY = os.environ.get("API_KEY", "minesecure-api-key-change-me")
 
-# Plugin version compatibility
 MIN_PLUGIN_VERSION = "2.0.0"
 MAX_PLUGIN_VERSION = "2.0.1"
 CURRENT_SERVER_VERSION = "2.0.1"
@@ -66,7 +56,6 @@ def parse_version(version_str):
         parts = version_str.strip().split(".")
         clean = []
         for p in parts:
-            # Strip non-numeric suffixes (e.g. '1-secure' -> '1')
             digits = "".join(ch for ch in p if ch.isdigit())
             clean.append(int(digits) if digits else 0)
         return tuple(clean)
@@ -79,18 +68,13 @@ def version_ok(plugin_version):
     v = parse_version(plugin_version)
     return parse_version(MIN_PLUGIN_VERSION) <= v <= parse_version(MAX_PLUGIN_VERSION)
 
-# ==================== PLUGIN RELEASES / AUTO-UPDATE ====================
 
-# Directory where plugin JAR releases are stored
 PLUGIN_RELEASES_DIR = os.environ.get("PLUGIN_RELEASES_DIR", "releases")
 
-# Update branches: stable = automatic normal updates, dev = opt-in only
 PLUGIN_UPDATE_BRANCHES = ["stable", "dev"]
 
-# Default branch if none specified
 DEFAULT_UPDATE_BRANCH = "stable"
 
-# Manifest file tracking releases per branch
 PLUGIN_MANIFEST_FILE = os.path.join(PLUGIN_RELEASES_DIR, "manifest.json")
 
 
@@ -100,7 +84,6 @@ def load_plugin_manifest():
         with open(PLUGIN_MANIFEST_FILE, "r") as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
-        # Default manifest with stable branch
         return {
             "stable": {
                 "latest": "2.0.1",
@@ -146,7 +129,6 @@ def get_latest_for_branch(branch):
         "filename": release_info.get("filename", f"MineSecure-{latest_version}-secure.jar"),
     }
 
-# ==================== DATABASE ====================
 
 def get_db_connection():
     return mysql.connector.connect(
@@ -223,17 +205,13 @@ def init_db():
         cursor.close()
         conn.close()
 
-# ==================== LOAD KEYS ====================
 
-# Ed25519 signing key for ban orders
 with open(SIGNING_KEY_FILE, "rb") as f:
     signing_key = serialization.load_pem_private_key(f.read(), password=None)
 
-# CA for verifying client certificates (mTLS)
 with open(CLIENT_CA_FILE, "rb") as f:
     client_ca_pem = f.read()
 
-# ==================== STATE ====================
 
 nonces = {}
 rate_map = {}
@@ -242,7 +220,6 @@ nonces_lock = threading.Lock()
 rate_lock = threading.Lock()
 audit_lock = threading.Lock()
 
-# ==================== HELPERS ====================
 
 def clean_nonces():
     now = time.time()
@@ -353,7 +330,6 @@ def store_ban(ban_id, server_id, target, reason, banner, expires_at, created_at)
     except Exception as e:
         print(f"[DB] Ban store error: {e}")
 
-# ==================== HTTP HANDLER ====================
 
 class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
@@ -425,7 +401,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Stale timestamp"})
                 return
 
-            # Version compatibility check (enforcer API compatibility)
             if not version_ok(version):
                 log_audit("ATTEST_VERSION_REJECTED", server_id, {"plugin": plugin_name, "version": version, "min": MIN_PLUGIN_VERSION, "max": MAX_PLUGIN_VERSION})
                 self._send_json(426, {
@@ -454,7 +429,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 "version": version,
             })
 
-            # Auto-update check: is the plugin outdated for its branch?
             outdated = is_plugin_outdated(version, branch)
             latest_info = get_latest_for_branch(branch) if outdated else None
 
@@ -628,7 +602,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             return
 
         elif path == "/v1/plugin/register":
-            # Plugin reports its current branch for update tracking
             plugin_branch = body.get("branch", DEFAULT_UPDATE_BRANCH)
             if plugin_branch not in PLUGIN_UPDATE_BRANCHES:
                 plugin_branch = DEFAULT_UPDATE_BRANCH
@@ -653,7 +626,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             with audit_lock:
                 self._send_json(200, audit_log[-100:])
         elif self.path == "/v1/plugin/latest":
-            # Return latest version info for a branch
             parsed = urlparse(self.path)
             params = parse_qs(parsed.query)
             branch = params.get("branch", [DEFAULT_UPDATE_BRANCH])[0]
@@ -662,7 +634,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             latest_info = get_latest_for_branch(branch)
             self._send_json(200, latest_info)
         elif self.path.startswith("/v1/plugin/download"):
-            # Serve a plugin JAR file for download
             parsed = urlparse(self.path)
             params = parse_qs(parsed.query)
             version = params.get("version", [None])[0]
@@ -673,7 +644,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             if branch not in PLUGIN_UPDATE_BRANCHES:
                 branch = DEFAULT_UPDATE_BRANCH
 
-            # Look up the file from manifest
             manifest = load_plugin_manifest()
             release_info = manifest.get(branch, {}).get("releases", {}).get(version)
             if not release_info:
@@ -683,9 +653,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             filename = release_info.get("filename", f"MineSecure-{version}-secure.jar")
             file_path = os.path.join(PLUGIN_RELEASES_DIR, filename)
 
-            # Fallback: check if file exists directly
             if not os.path.exists(file_path):
-                # Try direct filename match
                 file_path = os.path.join(PLUGIN_RELEASES_DIR, filename)
             if not os.path.exists(file_path):
                 self._send_json(404, {"error": f"Plugin file not found: {filename}"})
@@ -706,7 +674,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
         else:
             self._send_json(404, {"error": "Not found"})
 
-# ==================== MAIN ====================
 
 if __name__ == "__main__":
     print("Initializing database...")
