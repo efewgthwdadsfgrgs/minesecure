@@ -1,0 +1,6 @@
+# MineSecure Configuration
+# Edit these values for your server:
+
+security:
+  endpoint: "https://api.personal-mdm725.online"
+  apiKey: "minesecure-api-key-change-me"

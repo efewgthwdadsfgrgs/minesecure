@@ -1,0 +1,579 @@
+package com.minesecure.security;
+
+import com.minesecure.MineSecure;
+import org.bukkit.Bukkit;
+import org.bukkit.plugin.java.JavaPlugin;
+
+import javax.net.ssl.*;
+import java.io.*;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import java.security.cert.*;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.*;
+import java.util.Base64;
+import java.util.logging.Level;
+
+public class SecureClient {
+
+    private final JavaPlugin plugin;
+    private final PublicKey verifyKey;
+    private final SSLSocketFactory sslSocketFactory;
+    private final String endpointUrl;
+    private final String apiKey;
+    private final String serverId;
+    private final boolean useMtls;
+
+    // Embedded Ed25519 public key (SubjectPublicKeyInfo format)
+    private static final String PUBLIC_KEY_B64 = "MCowBQYDK2VwAyEAl8cVBHSTYbG2ZCZoXel9ZBmF2mzWX8jkuzTcgCSEa/Q=";
+    private static final String CLIENT_P12_RESOURCE = "/client.p12";
+    private static final String CLIENT_P12_PASS = "changeit";
+    private static final String ENDPOINT_CER_RESOURCE = "/endpoint.cer";
+
+    public SecureClient(JavaPlugin plugin, String endpointUrl, String apiKey) throws Exception {
+        this.plugin = plugin;
+        this.verifyKey = loadPublicKey();
+        this.endpointUrl = endpointUrl;
+        this.apiKey = apiKey;
+
+        boolean isHttps = endpointUrl.toLowerCase().startsWith("https://");
+        boolean privateNetwork = endpointUrl.contains("100.") || endpointUrl.contains("192.168.") || endpointUrl.contains("172.");
+        // mTLS is only relevant for HTTPS endpoints on private networks
+        this.useMtls = isHttps && privateNetwork;
+
+        if (this.useMtls) {
+            checkMtlsCompatibility();
+            this.sslSocketFactory = buildSslContext();
+        } else {
+            this.sslSocketFactory = null;
+            if (isHttps && !privateNetwork) {
+                plugin.getLogger().info("[MineSecure DEBUG] HTTPS endpoint detected but not on private network; mTLS not required.");
+            }
+        }
+
+        this.serverId = Bukkit.getPort() + "-" + UUID.randomUUID();
+
+        plugin.getLogger().info("[MineSecure DEBUG] ===== SecureClient INIT =====");
+        plugin.getLogger().info("[MineSecure DEBUG] Endpoint URL: " + endpointUrl);
+        plugin.getLogger().info("[MineSecure DEBUG] API Key present: " + (apiKey != null && !apiKey.isEmpty()));
+        plugin.getLogger().info("[MineSecure DEBUG] Use mTLS: " + useMtls);
+        plugin.getLogger().info("[MineSecure DEBUG] Server ID: " + serverId);
+        plugin.getLogger().info("[MineSecure DEBUG] ===== SecureClient INIT DONE =====");
+    }
+
+    /**
+     * Verifies that the resources required for mTLS (client PKCS#12 cert and
+     * endpoint pinning cert) are present and loadable before attempting a
+     * connection. Fails fast with a clear error if mTLS is required but
+     * cannot be established.
+     */
+    private void checkMtlsCompatibility() throws Exception {
+        plugin.getLogger().info("[MineSecure DEBUG] ===== mTLS COMPATIBILITY CHECK =====");
+
+        // Check client certificate (PKCS#12)
+        InputStream clientP12Stream = getClass().getResourceAsStream(CLIENT_P12_RESOURCE);
+        if (clientP12Stream == null) {
+            throw new IOException("mTLS is required but client certificate resource not found: " + CLIENT_P12_RESOURCE);
+        }
+        try {
+            KeyStore keyStore = KeyStore.getInstance("PKCS12");
+            keyStore.load(clientP12Stream, CLIENT_P12_PASS.toCharArray());
+            plugin.getLogger().info("[MineSecure DEBUG] Client mTLS certificate (PKCS12) loaded successfully");
+        } finally {
+            clientP12Stream.close();
+        }
+
+        // Check endpoint pinning certificate
+        InputStream endpointCerStream = getClass().getResourceAsStream(ENDPOINT_CER_RESOURCE);
+        if (endpointCerStream == null) {
+            throw new IOException("mTLS is required but endpoint pinning certificate resource not found: " + ENDPOINT_CER_RESOURCE);
+        }
+        try {
+            CertificateFactory cf = CertificateFactory.getInstance("X.509");
+            X509Certificate pinned = (X509Certificate) cf.generateCertificate(endpointCerStream);
+            byte[] fp = MessageDigest.getInstance("SHA-256").digest(pinned.getEncoded());
+            plugin.getLogger().info("[MineSecure DEBUG] Endpoint pinning certificate loaded: fingerprint=" + bytesToHex(fp));
+        } finally {
+            endpointCerStream.close();
+        }
+
+        plugin.getLogger().info("[MineSecure DEBUG] mTLS compatibility check PASSED");
+        plugin.getLogger().info("[MineSecure DEBUG] ===== mTLS COMPATIBILITY CHECK DONE =====");
+    }
+
+    public boolean attestAndAuthorize() throws Exception {
+        String nonce = UUID.randomUUID().toString();
+        long ts = System.currentTimeMillis();
+
+        plugin.getLogger().info("[MineSecure DEBUG] ===== ATTEST START =====");
+        plugin.getLogger().info("[MineSecure DEBUG] Nonce: " + nonce);
+        plugin.getLogger().info("[MineSecure DEBUG] Timestamp: " + ts);
+        plugin.getLogger().info("[MineSecure DEBUG] Endpoint: " + endpointUrl + "/attest/startup");
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("serverId", serverId);
+        body.put("plugin", "MineSecure");
+        body.put("version", plugin.getDescription().getVersion());
+        body.put("nonce", nonce);
+        body.put("ts", ts);
+
+        plugin.getLogger().info("[MineSecure DEBUG] Request body: " + body);
+
+        String resp = postJson(endpointUrl + "/attest/startup", toJson(body), nonce);
+        Map<String, Object> challenge = parseJson(resp);
+
+        plugin.getLogger().info("[MineSecure DEBUG] Raw response: " + resp);
+        plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + challenge);
+
+        String payload = (String) challenge.get("payload");
+        String signature = (String) challenge.get("signature");
+
+        plugin.getLogger().info("[MineSecure DEBUG] Payload present: " + (payload != null));
+        plugin.getLogger().info("[MineSecure DEBUG] Signature present: " + (signature != null));
+        if (signature != null) plugin.getLogger().info("[MineSecure DEBUG] Signature length: " + signature.length());
+
+        if (payload == null || signature == null) {
+            plugin.getLogger().severe("[MineSecure DEBUG] Endpoint response missing payload/signature: " + resp);
+            return false;
+        }
+
+        if (!verifySignature(payload, signature)) {
+            plugin.getLogger().severe("[MineSecure DEBUG] Signature verification FAILED!");
+            return false;
+        }
+        plugin.getLogger().info("[MineSecure DEBUG] Signature verified OK");
+
+        // Version compatibility check against enforcer policy
+        Object compatibleObj = challenge.get("compatible");
+        if (compatibleObj instanceof Boolean && !((Boolean) compatibleObj)) {
+            plugin.getLogger().severe("[MineSecure DEBUG] Enforcer reported plugin as INCOMPATIBLE");
+            String minV = challenge.get("min_plugin_version") != null ? challenge.get("min_plugin_version").toString() : "unknown";
+            String maxV = challenge.get("max_plugin_version") != null ? challenge.get("max_plugin_version").toString() : "unknown";
+            String serverV = challenge.get("server_version") != null ? challenge.get("server_version").toString() : "unknown";
+            plugin.getLogger().severe("[MineSecure DEBUG] Required plugin version: " + minV + "-" + maxV + ", enforcer version: " + serverV);
+            return false;
+        }
+
+        // Client-side version range enforcement as defense in depth
+        String pluginVersion = plugin.getDescription().getVersion();
+        String minV = challenge.get("min_plugin_version") != null ? challenge.get("min_plugin_version").toString() : null;
+        String maxV = challenge.get("max_plugin_version") != null ? challenge.get("max_plugin_version").toString() : null;
+        if (minV != null && maxV != null) {
+            if (!versionInRange(pluginVersion, minV, maxV)) {
+                plugin.getLogger().severe("[MineSecure DEBUG] Plugin version " + pluginVersion + " outside enforcer range " + minV + "-" + maxV);
+                return false;
+            }
+            plugin.getLogger().info("[MineSecure DEBUG] Plugin version " + pluginVersion + " within enforcer range " + minV + "-" + maxV);
+        }
+
+        Boolean authorized = (Boolean) challenge.get("authorized");
+        plugin.getLogger().info("[MineSecure DEBUG] Authorized field: " + authorized);
+        plugin.getLogger().info("[MineSecure DEBUG] ===== ATTEST COMPLETE =====");
+        return authorized != null && authorized;
+    }
+
+    private boolean versionInRange(String version, String min, String max) {
+        try {
+            String[] vp = version.split("\\.");
+            String[] mp = min.split("\\.");
+            String[] xp = max.split("\\.");
+            int v0 = Integer.parseInt(vp[0]), v1 = Integer.parseInt(vp[1]), v2 = Integer.parseInt(vp[2]);
+            int m0 = Integer.parseInt(mp[0]), m1 = Integer.parseInt(mp[1]), m2 = Integer.parseInt(mp[2]);
+            int x0 = Integer.parseInt(xp[0]), x1 = Integer.parseInt(xp[1]), x2 = Integer.parseInt(xp[2]);
+            return (v0 > m0 || (v0 == m0 && (v1 > m1 || (v1 == m1 && v2 >= m2))))
+                && (v0 < x0 || (v0 == x0 && (v1 < x1 || (v1 == x1 && v2 <= x2))));
+        } catch (Exception e) {
+            plugin.getLogger().warning("[MineSecure DEBUG] Could not parse version range: " + e.getMessage());
+            return true;
+        }
+    }
+
+    public BanOrder requestBan(String target, String reason, String banner) throws Exception {
+        String nonce = UUID.randomUUID().toString();
+        long ts = System.currentTimeMillis();
+
+        plugin.getLogger().info("[MineSecure DEBUG] ===== REQUEST BAN START =====");
+        plugin.getLogger().info("[MineSecure DEBUG] Nonce: " + nonce);
+        plugin.getLogger().info("[MineSecure DEBUG] Target: " + target);
+        plugin.getLogger().info("[MineSecure DEBUG] Reason: " + reason);
+        plugin.getLogger().info("[MineSecure DEBUG] Banner: " + banner);
+        plugin.getLogger().info("[MineSecure DEBUG] Endpoint: " + endpointUrl + "/v1/ban");
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("action", "ban");
+        body.put("serverId", serverId);
+        body.put("target", target);
+        body.put("reason", reason);
+        body.put("banner", banner);
+        body.put("nonce", nonce);
+        body.put("ts", ts);
+
+        plugin.getLogger().info("[MineSecure DEBUG] Request body: " + body);
+
+        String resp = postJson(endpointUrl + "/v1/ban", toJson(body), nonce);
+        Map<String, Object> result = parseJson(resp);
+
+        plugin.getLogger().info("[MineSecure DEBUG] Raw response: " + resp);
+        plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + result);
+
+        boolean approved = (Boolean) result.getOrDefault("approved", false);
+        plugin.getLogger().info("[MineSecure DEBUG] Approved: " + approved);
+
+        if (!approved) {
+            plugin.getLogger().info("[MineSecure DEBUG] Ban denied by endpoint");
+            return null;
+        }
+
+        String signedPayload = (String) result.get("payload");
+        String signature = (String) result.get("signature");
+
+        plugin.getLogger().info("[MineSecure DEBUG] Payload present: " + (signedPayload != null));
+        plugin.getLogger().info("[MineSecure DEBUG] Signature present: " + (signature != null));
+
+        if (!verifySignature(signedPayload, signature)) {
+            plugin.getLogger().severe("[MineSecure DEBUG] Ban order signature INVALID!");
+            Bukkit.getPluginManager().disablePlugin(plugin);
+            return null;
+        }
+        plugin.getLogger().info("[MineSecure DEBUG] Ban signature verified OK");
+
+        Map<String, Object> order = parseJson(signedPayload);
+        long expiresAt = 0;
+        Object exp = order.get("expiresAt");
+        if (exp != null) {
+            expiresAt = Long.parseLong(exp.toString());
+        }
+
+        BanOrder bo = new BanOrder((String) order.get("banId"), (String) order.get("target"), expiresAt);
+        plugin.getLogger().info("[MineSecure DEBUG] ===== REQUEST BAN COMPLETE =====");
+        return bo;
+    }
+
+    public boolean requestUnban(String target) throws Exception {
+        String nonce = UUID.randomUUID().toString();
+        long ts = System.currentTimeMillis();
+
+        plugin.getLogger().info("[MineSecure DEBUG] ===== REQUEST UNBAN START =====");
+        plugin.getLogger().info("[MineSecure DEBUG] Nonce: " + nonce);
+        plugin.getLogger().info("[MineSecure DEBUG] Target: " + target);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("action", "unban");
+        body.put("serverId", serverId);
+        body.put("target", target);
+        body.put("nonce", nonce);
+        body.put("ts", ts);
+
+        plugin.getLogger().info("[MineSecure DEBUG] Request body: " + body);
+
+        String resp = postJson(endpointUrl + "/v1/unban", toJson(body), nonce);
+        Map<String, Object> result = parseJson(resp);
+
+        plugin.getLogger().info("[MineSecure DEBUG] Raw response: " + resp);
+        plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + result);
+
+        boolean ok = (Boolean) result.getOrDefault("approved", false);
+        plugin.getLogger().info("[MineSecure DEBUG] Unban result: " + ok);
+        plugin.getLogger().info("[MineSecure DEBUG] ===== REQUEST UNBAN COMPLETE =====");
+        return ok;
+    }
+
+    public Boolean checkBan(String target) throws Exception {
+        String nonce = UUID.randomUUID().toString();
+        long ts = System.currentTimeMillis();
+
+        plugin.getLogger().info("[MineSecure DEBUG] ===== CHECK BAN START =====");
+        plugin.getLogger().info("[MineSecure DEBUG] Nonce: " + nonce);
+        plugin.getLogger().info("[MineSecure DEBUG] Target: " + target);
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("action", "check");
+        body.put("serverId", serverId);
+        body.put("target", target);
+        body.put("nonce", nonce);
+        body.put("ts", ts);
+
+        plugin.getLogger().info("[MineSecure DEBUG] Request body: " + body);
+
+        String resp = postJson(endpointUrl + "/v1/check", toJson(body), nonce);
+        Map<String, Object> result = parseJson(resp);
+
+        plugin.getLogger().info("[MineSecure DEBUG] Raw response: " + resp);
+        plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + result);
+
+        Boolean banned = (Boolean) result.getOrDefault("banned", false);
+        plugin.getLogger().info("[MineSecure DEBUG] Ban check result: " + banned);
+        plugin.getLogger().info("[MineSecure DEBUG] ===== CHECK BAN COMPLETE =====");
+        return banned;
+    }
+
+    public void shutdown() {
+        plugin.getLogger().info("[MineSecure DEBUG] SecureClient shutdown");
+    }
+
+    /* ---------- crypto ---------- */
+
+    private PublicKey loadPublicKey() throws Exception {
+        plugin.getLogger().info("[MineSecure DEBUG] Loading public key...");
+        byte[] keyBytes = Base64.getDecoder().decode(PUBLIC_KEY_B64);
+        X509EncodedKeySpec spec = new X509EncodedKeySpec(keyBytes);
+        PublicKey key = KeyFactory.getInstance("Ed25519").generatePublic(spec);
+        plugin.getLogger().info("[MineSecure DEBUG] Public key loaded: " + key.getAlgorithm());
+        return key;
+    }
+
+    private boolean verifySignature(String payload, String signatureB64) throws Exception {
+        plugin.getLogger().info("[MineSecure DEBUG] Verifying signature...");
+        plugin.getLogger().info("[MineSecure DEBUG] Payload: " + payload);
+        plugin.getLogger().info("[MineSecure DEBUG] Signature length: " + (signatureB64 != null ? signatureB64.length() : "null"));
+        Signature sig = Signature.getInstance("Ed25519");
+        sig.initVerify(verifyKey);
+        sig.update(payload.getBytes(StandardCharsets.UTF_8));
+        boolean result = sig.verify(Base64.getDecoder().decode(signatureB64));
+        plugin.getLogger().info("[MineSecure DEBUG] Signature valid: " + result);
+        return result;
+    }
+
+    private SSLSocketFactory buildSslContext() throws Exception {
+        plugin.getLogger().info("[MineSecure DEBUG] Building SSL context...");
+        InputStream clientP12Stream = getClass().getResourceAsStream(CLIENT_P12_RESOURCE);
+        if (clientP12Stream == null) {
+            throw new IOException("Embedded resource not found: " + CLIENT_P12_RESOURCE);
+        }
+        KeyStore keyStore = KeyStore.getInstance("PKCS12");
+        keyStore.load(clientP12Stream, CLIENT_P12_PASS.toCharArray());
+        clientP12Stream.close();
+        plugin.getLogger().info("[MineSecure DEBUG] Client keystore loaded");
+
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        kmf.init(keyStore, CLIENT_P12_PASS.toCharArray());
+
+        InputStream endpointCerStream = getClass().getResourceAsStream(ENDPOINT_CER_RESOURCE);
+        if (endpointCerStream == null) {
+            throw new IOException("Embedded resource not found: " + ENDPOINT_CER_RESOURCE);
+        }
+        CertificateFactory cf = CertificateFactory.getInstance("X.509");
+        X509Certificate pinned = (X509Certificate) cf.generateCertificate(endpointCerStream);
+        endpointCerStream.close();
+
+        X509TrustManager trustManager = new X509TrustManager() {
+            @Override
+            public void checkClientTrusted(X509Certificate[] chain, String authType) {}
+
+            @Override
+            public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
+                if (chain == null || chain.length == 0) {
+                    throw new CertificateException("No certificate chain presented");
+                }
+                byte[] serverCertDER = chain[0].getEncoded();
+                try {
+                    MessageDigest md = MessageDigest.getInstance("SHA-256");
+                    byte[] serverFingerprint = md.digest(serverCertDER);
+                    byte[] pinnedFingerprint = md.digest(pinned.getEncoded());
+                    plugin.getLogger().info("[MineSecure DEBUG] Pinned cert fingerprint: " + bytesToHex(pinnedFingerprint));
+                    plugin.getLogger().info("[MineSecure DEBUG] Server cert fingerprint: " + bytesToHex(serverFingerprint));
+                    if (!MessageDigest.isEqual(serverFingerprint, pinnedFingerprint)) {
+                        plugin.getLogger().severe("[MineSecure DEBUG] Fingerprint MISMATCH!");
+                        throw new CertificateException("Fingerprint mismatch");
+                    }
+                    plugin.getLogger().info("[MineSecure DEBUG] Fingerprint MATCH");
+                } catch (NoSuchAlgorithmException e) {
+                    throw new CertificateException(e);
+                }
+            }
+
+            @Override
+            public X509Certificate[] getAcceptedIssuers() {
+                return new X509Certificate[]{pinned};
+            }
+        };
+
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(kmf.getKeyManagers(), new TrustManager[]{trustManager}, null);
+        HttpsURLConnection.setDefaultHostnameVerifier((hostname, session) -> true);
+        plugin.getLogger().info("[MineSecure DEBUG] SSL context built successfully");
+        return ctx.getSocketFactory();
+    }
+
+    private X509Certificate loadPinnedCert() throws Exception {
+        InputStream is = getClass().getResourceAsStream(ENDPOINT_CER_RESOURCE);
+        if (is == null) throw new IOException("Embedded resource not found: " + ENDPOINT_CER_RESOURCE);
+        CertificateFactory cf = CertificateFactory.getInstance("X.509");
+        X509Certificate cert = (X509Certificate) cf.generateCertificate(is);
+        is.close();
+        return cert;
+    }
+
+    /* ---------- networking ---------- */
+
+    private String postJson(String urlStr, String jsonBody, String expectedNonce) throws Exception {
+        if (urlStr == null || urlStr.isEmpty()) {
+            throw new IOException("Endpoint URL is empty");
+        }
+        if (jsonBody == null) {
+            throw new IOException("JSON body is null");
+        }
+        plugin.getLogger().info("[MineSecure DEBUG] HTTP POST: " + urlStr);
+        plugin.getLogger().info("[MineSecure DEBUG] JSON body: " + jsonBody);
+        URL url = new URL(urlStr);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+
+        if (useMtls && conn instanceof HttpsURLConnection) {
+            ((HttpsURLConnection) conn).setSSLSocketFactory(sslSocketFactory);
+        }
+
+        if (apiKey != null && !apiKey.isEmpty()) {
+            conn.setRequestProperty("X-API-Key", apiKey);
+            plugin.getLogger().info("[MineSecure DEBUG] API key header set");
+        }
+
+        conn.setRequestMethod("POST");
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setDoOutput(true);
+        try (OutputStream os = conn.getOutputStream()) {
+            os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+        }
+
+        int code = conn.getResponseCode();
+        InputStream is = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+        String body = readAll(is);
+        conn.disconnect();
+
+        plugin.getLogger().info("[MineSecure DEBUG] HTTP response code: " + code);
+        plugin.getLogger().info("[MineSecure DEBUG] HTTP response body: " + body);
+
+        if (code != 200) {
+            throw new IOException("HTTP " + code + ": " + body);
+        }
+        return body;
+    }
+
+    private String readAll(InputStream is) throws IOException {
+        StringBuilder sb = new StringBuilder();
+        int b;
+        while ((b = is.read()) != -1) sb.append((char) b);
+        return sb.toString();
+    }
+
+    /* ---------- JSON ---------- */
+
+    private String toJson(Map<String, Object> m) {
+        StringBuilder sb = new StringBuilder("{");
+        boolean first = true;
+        for (Map.Entry<String, Object> e : m.entrySet()) {
+            if (!first) sb.append(",");
+            sb.append("\"").append(escapeJson(String.valueOf(e.getKey()))).append("\":");
+            Object v = e.getValue();
+            if (v instanceof String) {
+                sb.append("\"").append(escapeJson((String) v)).append("\"");
+            } else if (v instanceof Boolean || v instanceof Number) {
+                sb.append(v);
+            } else {
+                sb.append("\"").append(escapeJson(String.valueOf(v))).append("\"");
+            }
+            first = false;
+        }
+        sb.append("}");
+        return sb.toString();
+    }
+
+    private String escapeJson(String s) {
+        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r");
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> parseJson(String json) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        json = json.trim();
+        if (!json.startsWith("{") || !json.endsWith("}")) return map;
+        json = json.substring(1, json.length() - 1);
+        if (json.isEmpty()) return map;
+
+        int i = 0;
+        while (i < json.length()) {
+            while (i < json.length() && (json.charAt(i) == ' ' || json.charAt(i) == '\t' || json.charAt(i) == '\n' || json.charAt(i) == '\r')) i++;
+            if (i >= json.length()) break;
+            if (json.charAt(i) != '"') { i++; continue; }
+            i++;
+            StringBuilder key = new StringBuilder();
+            while (i < json.length() && json.charAt(i) != '"') {
+                char c = json.charAt(i);
+                if (c == '\\' && i + 1 < json.length()) {
+                    i++;
+                    char n = json.charAt(i);
+                    switch (n) {
+                        case '"' -> key.append('"');
+                        case '\\' -> key.append('\\');
+                        case 'n' -> key.append('\n');
+                        case 'r' -> key.append('\r');
+                        case 't' -> key.append('\t');
+                        default -> key.append(n);
+                    }
+                } else key.append(c);
+                i++;
+            }
+            i++;
+            while (i < json.length() && (json.charAt(i) == ':' || json.charAt(i) == ' ' || json.charAt(i) == '\t')) i++;
+            i++;
+            while (i < json.length() && (json.charAt(i) == ' ' || json.charAt(i) == '\t')) i++;
+            if (i < json.length() && json.charAt(i) == '"') {
+                i++;
+                StringBuilder val = new StringBuilder();
+                while (i < json.length() && json.charAt(i) != '"') {
+                    char c = json.charAt(i);
+                    if (c == '\\' && i + 1 < json.length()) {
+                        i++;
+                        char n = json.charAt(i);
+                        switch (n) {
+                            case '"' -> val.append('"');
+                            case '\\' -> val.append('\\');
+                            case 'n' -> val.append('\n');
+                            case 'r' -> val.append('\r');
+                            case 't' -> val.append('\t');
+                            default -> val.append(n);
+                        }
+                    } else val.append(c);
+                    i++;
+                }
+                i++;
+                map.put(key.toString(), val.toString());
+            } else {
+                StringBuilder val = new StringBuilder();
+                while (i < json.length() && json.charAt(i) != ',' && json.charAt(i) != '}') {
+                    val.append(json.charAt(i));
+                    i++;
+                }
+                String v = val.toString().trim();
+                if (v.equalsIgnoreCase("true") || v.equalsIgnoreCase("false")) {
+                    map.put(key.toString(), Boolean.parseBoolean(v));
+                } else {
+                    try { map.put(key.toString(), Long.parseLong(v)); }
+                    catch (NumberFormatException e) { map.put(key.toString(), v); }
+                }
+            }
+            while (i < json.length() && json.charAt(i) != ',') i++;
+            if (i < json.length() && json.charAt(i) == ',') i++;
+        }
+        return map;
+    }
+
+    private static String bytesToHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder();
+        for (byte b : bytes) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+
+    public static class BanOrder {
+        public final String banId;
+        public final String target;
+        public final long expiresAt;
+
+        public BanOrder(String banId, String target, long expiresAt) {
+            this.banId = banId;
+            this.target = target;
+            this.expiresAt = expiresAt;
+        }
+    }
+}

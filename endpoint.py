@@ -76,17 +76,26 @@ def version_ok(plugin_version):
 
 # ==================== PLUGIN RELEASES / AUTO-UPDATE ====================
 
+# Directory where plugin JAR releases are stored
 PLUGIN_RELEASES_DIR = os.environ.get("PLUGIN_RELEASES_DIR", "releases")
+
+# Update branches: stable = automatic normal updates, dev = opt-in only
 PLUGIN_UPDATE_BRANCHES = ["stable", "dev"]
+
+# Default branch if none specified
 DEFAULT_UPDATE_BRANCH = "stable"
+
+# Manifest file tracking releases per branch
 PLUGIN_MANIFEST_FILE = os.path.join(PLUGIN_RELEASES_DIR, "manifest.json")
 
 
 def load_plugin_manifest():
+    """Load the releases manifest from disk."""
     try:
         with open(PLUGIN_MANIFEST_FILE, "r") as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
+        # Default manifest with stable branch
         return {
             "stable": {
                 "latest": "2.0.1",
@@ -105,12 +114,14 @@ def load_plugin_manifest():
 
 
 def save_plugin_manifest(manifest):
+    """Save the releases manifest to disk."""
     os.makedirs(PLUGIN_RELEASES_DIR, exist_ok=True)
     with open(PLUGIN_MANIFEST_FILE, "w") as f:
         json.dump(manifest, f, indent=2)
 
 
 def is_plugin_outdated(plugin_version, branch):
+    """Check if the plugin version is outdated for the given branch."""
     manifest = load_plugin_manifest()
     branch_data = manifest.get(branch, manifest.get(DEFAULT_UPDATE_BRANCH, {}))
     latest = branch_data.get("latest", CURRENT_SERVER_VERSION)
@@ -118,6 +129,7 @@ def is_plugin_outdated(plugin_version, branch):
 
 
 def get_latest_for_branch(branch):
+    """Get the latest version info for a branch."""
     manifest = load_plugin_manifest()
     branch_data = manifest.get(branch, manifest.get(DEFAULT_UPDATE_BRANCH, {}))
     latest_version = branch_data.get("latest", CURRENT_SERVER_VERSION)
@@ -408,7 +420,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Stale timestamp"})
                 return
 
-            # Version compatibility check
+            # Version compatibility check (enforcer API compatibility)
             if not version_ok(version):
                 log_audit("ATTEST_VERSION_REJECTED", server_id, {"plugin": plugin_name, "version": version, "min": MIN_PLUGIN_VERSION, "max": MAX_PLUGIN_VERSION})
                 self._send_json(426, {
@@ -426,11 +438,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
-            # Auto-update check
-            outdated = is_plugin_outdated(version, branch)
-            latest_info = get_latest_for_branch(branch) if outdated else None
-
-            log_audit("ATTEST_REQUEST", server_id, {"plugin": plugin_name, "version": version, "branch": branch, "outdated": outdated})
+            log_audit("ATTEST_REQUEST", server_id, {"plugin": plugin_name, "version": version})
 
             payload_str, signature = sign_payload({
                 "server_id": server_id,
@@ -440,6 +448,12 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 "plugin": plugin_name,
                 "version": version,
             })
+
+            # Auto-update check: is the plugin outdated for its branch?
+            outdated = is_plugin_outdated(version, branch)
+            latest_info = get_latest_for_branch(branch) if outdated else None
+
+            log_audit("ATTEST_REQUEST", server_id, {"plugin": plugin_name, "version": version, "branch": branch, "outdated": outdated})
 
             self._send_json(200, {
                 "authorized": True,
@@ -609,6 +623,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             return
 
         elif path == "/v1/plugin/register":
+            # Plugin reports its current branch for update tracking
             plugin_branch = body.get("branch", DEFAULT_UPDATE_BRANCH)
             if plugin_branch not in PLUGIN_UPDATE_BRANCHES:
                 plugin_branch = DEFAULT_UPDATE_BRANCH
@@ -633,6 +648,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             with audit_lock:
                 self._send_json(200, audit_log[-100:])
         elif self.path == "/v1/plugin/latest":
+            # Return latest version info for a branch
             parsed = urlparse(self.path)
             params = parse_qs(parsed.query)
             branch = params.get("branch", [DEFAULT_UPDATE_BRANCH])[0]
@@ -641,6 +657,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             latest_info = get_latest_for_branch(branch)
             self._send_json(200, latest_info)
         elif self.path.startswith("/v1/plugin/download"):
+            # Serve a plugin JAR file for download
             parsed = urlparse(self.path)
             params = parse_qs(parsed.query)
             version = params.get("version", [None])[0]
@@ -651,6 +668,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             if branch not in PLUGIN_UPDATE_BRANCHES:
                 branch = DEFAULT_UPDATE_BRANCH
 
+            # Look up the file from manifest
             manifest = load_plugin_manifest()
             release_info = manifest.get(branch, {}).get("releases", {}).get(version)
             if not release_info:
@@ -660,6 +678,10 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             filename = release_info.get("filename", f"MineSecure-{version}-secure.jar")
             file_path = os.path.join(PLUGIN_RELEASES_DIR, filename)
 
+            # Fallback: check if file exists directly
+            if not os.path.exists(file_path):
+                # Try direct filename match
+                file_path = os.path.join(PLUGIN_RELEASES_DIR, filename)
             if not os.path.exists(file_path):
                 self._send_json(404, {"error": f"Plugin file not found: {filename}"})
                 return
