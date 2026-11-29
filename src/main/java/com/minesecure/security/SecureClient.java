@@ -25,6 +25,7 @@ public class SecureClient {
     private final String apiKey;
     private final String serverId;
     private final boolean useMtls;
+    private final String pluginBranch;
 
     // Embedded Ed25519 public key (SubjectPublicKeyInfo format)
     private static final String PUBLIC_KEY_B64 = "MCowBQYDK2VwAyEAl8cVBHSTYbG2ZCZoXel9ZBmF2mzWX8jkuzTcgCSEa/Q=";
@@ -32,11 +33,12 @@ public class SecureClient {
     private static final String CLIENT_P12_PASS = "changeit";
     private static final String ENDPOINT_CER_RESOURCE = "/endpoint.cer";
 
-    public SecureClient(JavaPlugin plugin, String endpointUrl, String apiKey) throws Exception {
+    public SecureClient(JavaPlugin plugin, String endpointUrl, String apiKey, String pluginBranch) throws Exception {
         this.plugin = plugin;
         this.verifyKey = loadPublicKey();
         this.endpointUrl = endpointUrl;
         this.apiKey = apiKey;
+        this.pluginBranch = pluginBranch != null && !pluginBranch.isEmpty() ? pluginBranch : "stable";
 
         boolean isHttps = endpointUrl.toLowerCase().startsWith("https://");
         boolean privateNetwork = endpointUrl.contains("100.") || endpointUrl.contains("192.168.") || endpointUrl.contains("172.");
@@ -59,6 +61,7 @@ public class SecureClient {
         plugin.getLogger().info("[MineSecure DEBUG] Endpoint URL: " + endpointUrl);
         plugin.getLogger().info("[MineSecure DEBUG] API Key present: " + (apiKey != null && !apiKey.isEmpty()));
         plugin.getLogger().info("[MineSecure DEBUG] Use mTLS: " + useMtls);
+        plugin.getLogger().info("[MineSecure DEBUG] Update branch: " + pluginBranch);
         plugin.getLogger().info("[MineSecure DEBUG] Server ID: " + serverId);
         plugin.getLogger().info("[MineSecure DEBUG] ===== SecureClient INIT DONE =====");
     }
@@ -116,6 +119,7 @@ public class SecureClient {
         body.put("serverId", serverId);
         body.put("plugin", "MineSecure");
         body.put("version", plugin.getDescription().getVersion());
+        body.put("branch", pluginBranch);
         body.put("nonce", nonce);
         body.put("ts", ts);
 
@@ -168,10 +172,100 @@ public class SecureClient {
             plugin.getLogger().info("[MineSecure DEBUG] Plugin version " + pluginVersion + " within enforcer range " + minV + "-" + maxV);
         }
 
+        // Auto-update: check if enforcer says we're outdated
+        Object updateRequiredObj = challenge.get("update_required");
+        boolean updateRequired = updateRequiredObj instanceof Boolean && ((Boolean) updateRequiredObj);
+        String latestVersion = challenge.get("latest_version") != null ? challenge.get("latest_version").toString() : null;
+        String downloadUrl = challenge.get("download_url") != null ? challenge.get("download_url").toString() : null;
+
+        if (updateRequired && latestVersion != null && downloadUrl != null) {
+            plugin.getLogger().info("[MineSecure DEBUG] Plugin is outdated. Current: " + pluginVersion + ", Latest: " + latestVersion);
+            plugin.getLogger().info("[MineSecure DEBUG] Download URL: " + downloadUrl);
+            try {
+                boolean updated = downloadAndReplacePlugin(downloadUrl, latestVersion);
+                if (updated) {
+                    plugin.getLogger().info("[MineSecure DEBUG] Plugin updated successfully. Restart required.");
+                    return false; // Signal restart so the new JAR loads
+                } else {
+                    plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update failed");
+                    return false;
+                }
+            } catch (Exception e) {
+                plugin.getLogger().severe("[MineSecure DEBUG] Auto-update exception: " + e.getMessage());
+                e.printStackTrace();
+                return false;
+            }
+        }
+
         Boolean authorized = (Boolean) challenge.get("authorized");
         plugin.getLogger().info("[MineSecure DEBUG] Authorized field: " + authorized);
         plugin.getLogger().info("[MineSecure DEBUG] ===== ATTEST COMPLETE =====");
         return authorized != null && authorized;
+    }
+
+    /**
+     * Downloads a new plugin JAR from the enforcer, backs up the old one,
+     * and replaces it so the next server restart loads the new version.
+     */
+    private boolean downloadAndReplacePlugin(String downloadUrl, String latestVersion) throws Exception {
+        plugin.getLogger().info("[MineSecure DEBUG] ===== PLUGIN AUTO-UPDATE =====");
+        plugin.getLogger().info("[MineSecure DEBUG] Downloading from: " + downloadUrl);
+
+        URL url = new URL(downloadUrl);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        if (useMtls && conn instanceof HttpsURLConnection) {
+            ((HttpsURLConnection) conn).setSSLSocketFactory(sslSocketFactory);
+        }
+        if (apiKey != null && !apiKey.isEmpty()) {
+            conn.setRequestProperty("X-API-Key", apiKey);
+        }
+        conn.setRequestMethod("GET");
+        conn.setDoInput(true);
+
+        int code = conn.getResponseCode();
+        plugin.getLogger().info("[MineSecure DEBUG] Download response code: " + code);
+        if (code != 200) {
+            String body = readAll(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            conn.disconnect();
+            throw new IOException("HTTP " + code + " downloading plugin: " + body);
+        }
+
+        // Current running JAR path
+        File currentJar = new File(plugin.getClass().getProtectionDomain().getCodeSource().getLocation().toURI());
+        File backupJar = new File(currentJar.getParentFile(), currentJar.getName() + ".bak." + System.currentTimeMillis());
+        File newJar = new File(currentJar.getParentFile(), "MineSecure-" + latestVersion + "-secure.jar");
+
+        plugin.getLogger().info("[MineSecure DEBUG] Current JAR: " + currentJar.getAbsolutePath());
+        plugin.getLogger().info("[MineSecure DEBUG] Backup JAR: " + backupJar.getAbsolutePath());
+        plugin.getLogger().info("[MineSecure DEBUG] New JAR: " + newJar.getAbsolutePath());
+
+        try (InputStream is = conn.getInputStream();
+             FileOutputStream fos = new FileOutputStream(newJar)) {
+            byte[] buf = new byte[8192];
+            int read;
+            while ((read = is.read(buf)) != -1) {
+                fos.write(buf, 0, read);
+            }
+        }
+        conn.disconnect();
+
+        // Back up old jar and replace
+        if (currentJar.exists()) {
+            if (!currentJar.renameTo(backupJar)) {
+                plugin.getLogger().severe("[MineSecure DEBUG] Failed to back up old JAR");
+                return false;
+            }
+        }
+        if (!newJar.renameTo(currentJar)) {
+            plugin.getLogger().severe("[MineSecure DEBUG] Failed to replace JAR with new version");
+            // Try to restore backup
+            backupJar.renameTo(currentJar);
+            return false;
+        }
+
+        plugin.getLogger().info("[MineSecure DEBUG] Plugin auto-update complete. Old JAR backed up as: " + backupJar.getName());
+        plugin.getLogger().info("[MineSecure DEBUG] ===== PLUGIN AUTO-UPDATE DONE =====");
+        return true;
     }
 
     private boolean versionInRange(String version, String min, String max) {
