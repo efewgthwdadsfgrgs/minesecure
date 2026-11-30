@@ -1,0 +1,46 @@
+{
+  "stable": {
+    "latest": "2.0.7",
+    "releases": {
+      "2.0.1": {
+        "url": "/v1/plugin/download?version=2.0.1&branch=stable",
+        "filename": "MineSecure-2.0.1-secure.jar",
+        "sha256": ""
+      },
+      "2.0.2": {
+        "url": "/v1/plugin/download?version=2.0.2&branch=stable",
+        "filename": "MineSecure-2.0.2-secure.jar",
+        "sha256": ""
+      },
+      "2.0.3": {
+        "url": "/v1/plugin/download?version=2.0.3&branch=stable",
+        "filename": "MineSecure-2.0.3-secure.jar",
+        "sha256": "05c356e656f5aff09eda16a0240ef1015776c811932d70c49049a1beb3c87377"
+      },
+      "2.0.4": {
+        "url": "/v1/plugin/download?version=2.0.4&branch=stable",
+        "filename": "MineSecure-2.0.4-secure.jar",
+        "sha256": "3c85068c2efa1be2a72dfdfa4fa991bb6c18e7b64b34d2c262b53059798c300b"
+      },
+      "2.0.5": {
+        "url": "/v1/plugin/download?version=2.0.5&branch=stable",
+        "filename": "MineSecure-2.0.5-secure.jar",
+        "sha256": "032b39863e85d1a550223a28b44545b23a499792db40bbef3bc594ac0b5e6f1f"
+      },
+      "2.0.6": {
+        "url": "/v1/plugin/download?version=2.0.6&branch=stable",
+        "filename": "MineSecure-2.0.6-secure.jar",
+        "sha256": "373e91919fcfcad36cd34cfc0aa503ad93fa0c1918a3d9843df5f5562ca631ce"
+      },
+      "2.0.7": {
+        "url": "/v1/plugin/download?version=2.0.7&branch=stable",
+        "filename": "MineSecure-2.0.7-secure.jar",
+        "sha256": "6203fbdec04ae48674994666ed18d617120162717ead847eb28d899b94e204b3"
+      }
+    }
+  },
+  "dev": {
+    "latest": "2.0.1",
+    "releases": {}
+  }
+}
