@@ -1,8 +1,4 @@
-"""
-MineSecure Ban Endpoint Server
-Handles mTLS client connections (port 8443) and plain HTTP (port 8081 for Cloudflare Tunnel),
-signs ban orders, and persists everything to MySQL.
-"""
+
 
 import http.server
 import ssl
@@ -19,7 +15,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat,
 
 
 LISTEN_HOST = "0.0.0.0"
-LISTEN_PORT = 8081
+LISTEN_PORT = int(os.environ.get("PORT", "8081"))
 
 TLS_CERT_FILE = "endpoint_tls_cert.pem"
 TLS_KEY_FILE = "endpoint_tls_key.pem"
@@ -46,12 +42,12 @@ NONCE_TTL_SECONDS = 300
 API_KEY = os.environ.get("API_KEY", "minesecure-api-key-change-me")
 
 MIN_PLUGIN_VERSION = "2.0.0"
-MAX_PLUGIN_VERSION = "2.0.1"
-CURRENT_SERVER_VERSION = "2.0.1"
+MAX_PLUGIN_VERSION = "2.0.5"
+CURRENT_SERVER_VERSION = "2.0.5"
 
 
 def parse_version(version_str):
-    """Parse a version string like '2.0.1' or '2.0.1-secure' into a tuple of ints."""
+    
     try:
         parts = version_str.strip().split(".")
         clean = []
@@ -64,7 +60,7 @@ def parse_version(version_str):
 
 
 def version_ok(plugin_version):
-    """Check if the plugin version is within the accepted range."""
+    
     v = parse_version(plugin_version)
     return parse_version(MIN_PLUGIN_VERSION) <= v <= parse_version(MAX_PLUGIN_VERSION)
 
@@ -79,18 +75,19 @@ PLUGIN_MANIFEST_FILE = os.path.join(PLUGIN_RELEASES_DIR, "manifest.json")
 
 
 def load_plugin_manifest():
-    """Load the releases manifest from disk."""
+    
     try:
         with open(PLUGIN_MANIFEST_FILE, "r") as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {
             "stable": {
-                "latest": "2.0.1",
+                "latest": "2.0.3",
                 "releases": {
-                    "2.0.1": {
-                        "url": f"/v1/plugin/download?version=2.0.1&branch=stable",
-                        "filename": "MineSecure-2.0.1-secure.jar",
+                    "2.0.3": {
+                        "url": f"/v1/plugin/download?version=2.0.3&branch=stable",
+                        "filename": "MineSecure-2.0.3-secure.jar",
+                        "sha256": "032b39863e85d1a550223a28b44545b23a499792db40bbef3bc594ac0b5e6f1f",
                     }
                 }
             },
@@ -102,22 +99,31 @@ def load_plugin_manifest():
 
 
 def save_plugin_manifest(manifest):
-    """Save the releases manifest to disk."""
+    
     os.makedirs(PLUGIN_RELEASES_DIR, exist_ok=True)
     with open(PLUGIN_MANIFEST_FILE, "w") as f:
         json.dump(manifest, f, indent=2)
 
 
 def is_plugin_outdated(plugin_version, branch):
-    """Check if the plugin version is outdated for the given branch."""
+    
     manifest = load_plugin_manifest()
     branch_data = manifest.get(branch, manifest.get(DEFAULT_UPDATE_BRANCH, {}))
     latest = branch_data.get("latest", CURRENT_SERVER_VERSION)
     return parse_version(plugin_version) < parse_version(latest)
 
 
+def get_jar_hash_for_version(version, branch):
+    
+    manifest = load_plugin_manifest()
+    branch_data = manifest.get(branch, manifest.get(DEFAULT_UPDATE_BRANCH, {}))
+    releases = branch_data.get("releases", {})
+    release_info = releases.get(version, {})
+    return release_info.get("sha256")
+
+
 def get_latest_for_branch(branch):
-    """Get the latest version info for a branch."""
+    
     manifest = load_plugin_manifest()
     branch_data = manifest.get(branch, manifest.get(DEFAULT_UPDATE_BRANCH, {}))
     latest_version = branch_data.get("latest", CURRENT_SERVER_VERSION)
@@ -146,60 +152,11 @@ def init_db():
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS nonces (
-                nonce VARCHAR(64) PRIMARY KEY,
-                server_id VARCHAR(128) NOT NULL,
-                ts BIGINT NOT NULL,
-                used TINYINT(1) NOT NULL DEFAULT 0
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS rate_limits (
-                server_id VARCHAR(128) PRIMARY KEY,
-                count INT NOT NULL DEFAULT 0,
-                start_ts BIGINT NOT NULL
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS audit_log (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                timestamp BIGINT NOT NULL,
-                action VARCHAR(64) NOT NULL,
-                server_id VARCHAR(128) NOT NULL,
-                details JSON,
-                INDEX idx_timestamp (timestamp),
-                INDEX idx_server (server_id),
-                INDEX idx_action (action)
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS bans (
-                ban_id VARCHAR(64) PRIMARY KEY,
-                server_id VARCHAR(128) NOT NULL,
-                target VARCHAR(64) NOT NULL,
-                reason TEXT,
-                banner VARCHAR(64),
-                expires_at BIGINT NOT NULL,
-                created_at BIGINT NOT NULL,
-                INDEX idx_target (target),
-                INDEX idx_server (server_id)
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS plugin_releases (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                version VARCHAR(32) NOT NULL,
-                branch VARCHAR(32) NOT NULL,
-                filename VARCHAR(255) NOT NULL,
-                file_path VARCHAR(512) NOT NULL,
-                upload_ts BIGINT NOT NULL,
-                is_latest TINYINT(1) NOT NULL DEFAULT 0,
-                UNIQUE KEY uk_version_branch (version, branch),
-                INDEX idx_branch (branch),
-                INDEX idx_latest (is_latest)
-            )
-        """)
+        cursor.execute()
+        cursor.execute()
+        cursor.execute()
+        cursor.execute()
+        cursor.execute()
         print("Database tables initialized.")
     finally:
         cursor.close()
@@ -290,10 +247,13 @@ def sign_payload(payload_dict):
 def verify_nonce(nonce, server_id):
     with nonces_lock:
         entry = nonces.get(nonce)
-        if not entry or entry["used"]:
+        if entry and entry["used"]:
             return False
-        if entry["server_id"] != server_id:
+        if entry and entry["server_id"] != server_id:
             return False
+        if entry is None:
+            nonces[nonce] = {"server_id": server_id, "ts": time.time(), "used": False}
+            entry = nonces[nonce]
         if time.time() - entry["ts"] > NONCE_TTL_SECONDS:
             del nonces[nonce]
             return False
@@ -355,7 +315,10 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _get_client_cert_info(self):
-        cert = self.connection.getpeercert()
+        try:
+            cert = self.connection.getpeercert()
+        except AttributeError:
+            return None
         if not cert:
             return None
         subject = dict(x[0] for x in cert.get("subject", ()))
@@ -411,6 +374,25 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 })
                 return
 
+            jar_hash = body.get("jar_hash")
+            expected_hash = get_jar_hash_for_version(version, branch)
+            if expected_hash:
+                if not jar_hash:
+                    log_audit("ATTEST_HASH_MISSING", server_id, {"plugin": plugin_name, "version": version, "expected": expected_hash})
+                    self._send_json(426, {
+                        "error": f"Plugin JAR hash required for version {version}. Please update the plugin JAR.",
+                        "expected_hash": expected_hash,
+                        "jar_hash_required": True,
+                    })
+                    return
+                if jar_hash != expected_hash:
+                    log_audit("ATTEST_HASH_MISMATCH", server_id, {"plugin": plugin_name, "version": version, "expected": expected_hash})
+                    self._send_json(426, {
+                        "error": f"Plugin JAR hash mismatch for version {version}. The JAR may be tampered or not the real update.",
+                        "expected_hash": expected_hash,
+                    })
+                    return
+
             store_nonce(nonce, server_id)
 
             if not rate_limit_ok(server_id):
@@ -448,6 +430,8 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 "update_required": outdated,
                 "latest_version": latest_info["version"] if latest_info else version,
                 "download_url": latest_info["url"] if latest_info else "",
+                "jar_hash_required": bool(expected_hash),
+                "expected_jar_hash": expected_hash or "",
                 "nonce": nonce,
                 "ts": str(int(time.time() * 1000)),
                 "payload": payload_str,
