@@ -66,11 +66,11 @@ def load_plugin_manifest():
     except (FileNotFoundError, json.JSONDecodeError):
         return {
             "stable": {
-                "latest": "2.0.6",
+                "latest": "2.0.7",
                 "releases": {
-                    "2.0.6": {
-                        "url": "/v1/plugin/download?version=2.0.6&branch=stable",
-                        "filename": "MineSecure-2.0.6-secure.jar",
+                    "2.0.7": {
+                        "url": f"/v1/plugin/download?version=2.0.7&branch=stable",
+                        "filename": "MineSecure-2.0.7-secure.jar",
                         "sha256": "6203fbdec04ae48674994666ed18d617120162717ead847eb28d899b94e204b3",
                     }
                 }
