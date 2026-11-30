@@ -26,7 +26,6 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
     private boolean debug = false;
 
     private static final String DEFAULT_ENDPOINT_URL = "https://minesecure.onrender.com";
-    private static final String DEFAULT_API_KEY = "minesecure-api-key-change-me";
 
     @Override
     public void onEnable() {
@@ -34,14 +33,12 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         saveDefaultConfig();
 
         String endpointUrl = getConfig().getString("security.endpoint", DEFAULT_ENDPOINT_URL);
-        String apiKey = getConfig().getString("security.apiKey", DEFAULT_API_KEY);
         String updateBranch = getConfig().getString("updates.branch", "stable");
         debug = getConfig().getBoolean("security.debug", false);
 
         if (debug) {
         getLogger().info("[MineSecure DEBUG] ===== ON ENABLE START =====");
         getLogger().info("[MineSecure DEBUG] Endpoint URL: " + endpointUrl);
-        getLogger().info("[MineSecure DEBUG] API Key present: " + (apiKey != null && !apiKey.isEmpty()));
         getLogger().info("[MineSecure DEBUG] Update branch: " + updateBranch);
         getLogger().info("[MineSecure DEBUG] Plugin name: " + getName());
         getLogger().info("[MineSecure DEBUG] Plugin version: " + getDescription().getVersion());
@@ -49,7 +46,7 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         }
 
         try {
-            security = new SecureClient(this, endpointUrl, apiKey, updateBranch, debug);
+            security = new SecureClient(this, endpointUrl, updateBranch, debug);
             if (debug) {
             getLogger().info("[MineSecure DEBUG] SecureClient created successfully");
             }

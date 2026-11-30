@@ -1,7 +1,6 @@
 
 security:
   endpoint: "https://minesecure.onrender.com"
-  apiKey: "minesecure-api-key-change-me"
   debug: false
 
 updates:

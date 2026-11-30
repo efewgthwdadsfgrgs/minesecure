@@ -356,10 +356,22 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path
 
-        server_id = self._check_auth()
-        if not server_id:
-            self._send_json(403, {"error": "Authentication required - provide X-API-Key header or mTLS client cert"})
-            return
+        if path == "/attest/startup":
+            server_id = None
+        else:
+            server_id = self._check_auth()
+            if not server_id:
+                # Try nonce-based auth
+                nonce_val = body.get("nonce")
+                if nonce_val:
+                    with nonces_lock:
+                        entry = nonces.get(nonce_val)
+                        if entry and not entry["used"] and time.time() - entry["ts"] <= NONCE_TTL_SECONDS:
+                            server_id = entry["server_id"]
+                            entry["used"] = True
+                if not server_id:
+                    self._send_json(403, {"error": "Authentication required - provide X-API-Key header or mTLS client cert"})
+                    return
 
         body = self._read_body()
         if body is None:
