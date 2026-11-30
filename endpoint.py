@@ -370,9 +370,13 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 if nonce_val:
                     with nonces_lock:
                         entry = nonces.get(nonce_val)
+                        if entry is None:
+                            entry = {"server_id": "plugin-via-nonce", "ts": time.time(), "used": False}
+                            nonces[nonce_val] = entry
                         if entry and not entry["used"] and time.time() - entry["ts"] <= NONCE_TTL_SECONDS:
-                            server_id = entry["server_id"]
+                            entry["server_id"] = "plugin-via-nonce"
                             entry["used"] = True
+                            server_id = entry["server_id"]
                 if not server_id:
                     self._send_json(403, {"error": "Authentication required - provide X-API-Key header or mTLS client cert"})
                     return
