@@ -66,11 +66,11 @@ def load_plugin_manifest():
     except (FileNotFoundError, json.JSONDecodeError):
         return {
             "stable": {
-                "latest": "2.0.5",
+                "latest": "2.0.6",
                 "releases": {
-                    "2.0.5": {
-                        "url": f"/v1/plugin/download?version=2.0.5&branch=stable",
-                        "filename": "MineSecure-2.0.5-secure.jar",
+                    "2.0.6": {
+                        "url": "/v1/plugin/download?version=2.0.6&branch=stable",
+                        "filename": "MineSecure-2.0.6-secure.jar",
                         "sha256": "373e91919fcfcad36cd34cfc0aa503ad93fa0c1918a3d9843df5f5562ca631ce",
                     }
                 }
@@ -356,12 +356,16 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         path = self.path
 
+        body = self._read_body()
+        if body is None:
+            self._send_json(400, {"error": "Invalid JSON"})
+            return
+
         if path == "/attest/startup":
             server_id = None
         else:
             server_id = self._check_auth()
             if not server_id:
-                # Try nonce-based auth
                 nonce_val = body.get("nonce")
                 if nonce_val:
                     with nonces_lock:
@@ -372,11 +376,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 if not server_id:
                     self._send_json(403, {"error": "Authentication required - provide X-API-Key header or mTLS client cert"})
                     return
-
-        body = self._read_body()
-        if body is None:
-            self._send_json(400, {"error": "Invalid JSON"})
-            return
 
         if path == "/attest/startup":
             nonce = body.get("nonce")
@@ -428,6 +427,8 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
+            log_audit("ATTEST_REQUEST", server_id, {"plugin": plugin_name, "version": version})
+
             payload_str, signature = sign_payload({
                 "server_id": server_id,
                 "authorized": True,
@@ -439,6 +440,8 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
             outdated = is_plugin_outdated(version, branch)
             latest_info = get_latest_for_branch(branch) if outdated else None
+
+            log_audit("ATTEST_REQUEST", server_id, {"plugin": plugin_name, "version": version, "branch": branch, "outdated": outdated})
 
             self._send_json(200, {
                 "authorized": True,
@@ -486,6 +489,8 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
+            log_audit("BAN_REQUEST", server_id, {"target": target, "reason": reason, "banner": banner})
+
             approved = True
             if not approved:
                 self._send_json(200, {"approved": False, "reason": "Ban denied by policy"})
@@ -521,6 +526,8 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(500, {"error": "Database error"})
                 return
 
+            log_audit("BAN_APPROVED", server_id, {"ban_id": ban_id, "target": target, "reason": reason})
+
             self._send_json(200, {
                 "approved": True,
                 "ban_id": ban_id,
@@ -550,8 +557,15 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
+            log_audit("UNBAN_REQUEST", server_id, {"target": target})
+
             approved = True
-            self._send_json(200, {"approved": True})
+            if approved:
+                log_audit("UNBAN_APPROVED", server_id, {"target": target})
+                self._send_json(200, {"approved": True})
+            else:
+                log_audit("UNBAN_DENIED", server_id, {"target": target})
+                self._send_json(200, {"approved": False, "reason": "Unban denied"})
             return
 
         elif path == "/v1/check":
@@ -575,6 +589,8 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
+            log_audit("CHECK_REQUEST", server_id, {"target": target})
+
             try:
                 conn = get_db_connection()
                 cursor = conn.cursor()
@@ -590,6 +606,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 print(f"[DB] Check ban error: {e}")
                 return self._send_json(500, {"error": "Database error"})
 
+            log_audit("CHECK_RESPONSE", server_id, {"target": target, "banned": is_banned})
             self._send_json(200, {"banned": is_banned})
             return
 
@@ -599,6 +616,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 plugin_branch = DEFAULT_UPDATE_BRANCH
             outdated = is_plugin_outdated(version, plugin_branch)
             latest_info = get_latest_for_branch(plugin_branch) if outdated else None
+            log_audit("PLUGIN_REGISTER", server_id, {"plugin": plugin_name, "version": version, "branch": plugin_branch, "outdated": outdated})
             self._send_json(200, {
                 "branch": plugin_branch,
                 "update_required": outdated,
