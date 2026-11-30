@@ -270,7 +270,7 @@ def verify_nonce(nonce, server_id):
         entry = nonces.get(nonce)
         if entry and entry["used"]:
             return False
-        if entry and entry["server_id"] != server_id:
+        if entry and entry["server_id"] not in (None, server_id):
             return False
         if entry is None:
             nonces[nonce] = {"server_id": server_id, "ts": time.time(), "used": False}
