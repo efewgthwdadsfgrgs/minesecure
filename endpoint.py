@@ -36,8 +36,8 @@ NONCE_TTL_SECONDS = 300
 API_KEY = os.environ.get("API_KEY", "minesecure-api-key-change-me")
 
 MIN_PLUGIN_VERSION = "2.0.0"
-MAX_PLUGIN_VERSION = "2.0.6"
-CURRENT_SERVER_VERSION = "2.0.6"
+MAX_PLUGIN_VERSION = "2.0.7"
+CURRENT_SERVER_VERSION = "2.0.7"
 
 def parse_version(version_str):
     try:
@@ -71,7 +71,7 @@ def load_plugin_manifest():
                     "2.0.6": {
                         "url": "/v1/plugin/download?version=2.0.6&branch=stable",
                         "filename": "MineSecure-2.0.6-secure.jar",
-                        "sha256": "373e91919fcfcad36cd34cfc0aa503ad93fa0c1918a3d9843df5f5562ca631ce",
+                        "sha256": "6203fbdec04ae48674994666ed18d617120162717ead847eb28d899b94e204b3",
                     }
                 }
             },
