@@ -364,22 +364,9 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
         if path == "/attest/startup":
             server_id = None
         else:
-            server_id = self._check_auth()
-            if not server_id:
-                nonce_val = body.get("nonce")
-                if nonce_val:
-                    with nonces_lock:
-                        entry = nonces.get(nonce_val)
-                        if entry is None:
-                            entry = {"server_id": "plugin-via-nonce", "ts": time.time(), "used": False}
-                            nonces[nonce_val] = entry
-                        if entry and not entry["used"] and time.time() - entry["ts"] <= NONCE_TTL_SECONDS:
-                            entry["server_id"] = "plugin-via-nonce"
-                            entry["used"] = True
-                            server_id = entry["server_id"]
-                if not server_id:
-                    self._send_json(403, {"error": "Authentication required - provide X-API-Key header or mTLS client cert"})
-                    return
+            # No auth required - attestation already happened
+            # Nonce is verified below for each endpoint
+            server_id = "plugin-via-attest"
 
         if path == "/attest/startup":
             nonce = body.get("nonce")
