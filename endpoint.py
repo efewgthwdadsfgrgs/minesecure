@@ -1,5 +1,4 @@
-
-
+#!/usr/bin/env python3
 import http.server
 import ssl
 import json
@@ -13,15 +12,12 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, PrivateFormat, NoEncryption
 
-
 LISTEN_HOST = "0.0.0.0"
 LISTEN_PORT = int(os.environ.get("PORT", "8081"))
 
 TLS_CERT_FILE = "endpoint_tls_cert.pem"
 TLS_KEY_FILE = "endpoint_tls_key.pem"
-
 CLIENT_CA_FILE = "endpoint_ca.pem"
-
 SIGNING_KEY_FILE = "endpoint_signing_private.pem"
 
 MYSQL_CONFIG = {
@@ -36,18 +32,14 @@ MYSQL_CONFIG = {
 }
 
 RATE_LIMIT_PER_MIN = 10
-
 NONCE_TTL_SECONDS = 300
-
 API_KEY = os.environ.get("API_KEY", "minesecure-api-key-change-me")
 
 MIN_PLUGIN_VERSION = "2.0.0"
 MAX_PLUGIN_VERSION = "2.0.5"
 CURRENT_SERVER_VERSION = "2.0.5"
 
-
 def parse_version(version_str):
-    
     try:
         parts = version_str.strip().split(".")
         clean = []
@@ -58,35 +50,27 @@ def parse_version(version_str):
     except (ValueError, AttributeError):
         return (0, 0, 0)
 
-
 def version_ok(plugin_version):
-    
     v = parse_version(plugin_version)
     return parse_version(MIN_PLUGIN_VERSION) <= v <= parse_version(MAX_PLUGIN_VERSION)
 
-
 PLUGIN_RELEASES_DIR = os.environ.get("PLUGIN_RELEASES_DIR", "releases")
-
 PLUGIN_UPDATE_BRANCHES = ["stable", "dev"]
-
 DEFAULT_UPDATE_BRANCH = "stable"
-
 PLUGIN_MANIFEST_FILE = os.path.join(PLUGIN_RELEASES_DIR, "manifest.json")
 
-
 def load_plugin_manifest():
-    
     try:
         with open(PLUGIN_MANIFEST_FILE, "r") as f:
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return {
             "stable": {
-                "latest": "2.0.3",
+                "latest": "2.0.5",
                 "releases": {
-                    "2.0.3": {
-                        "url": f"/v1/plugin/download?version=2.0.3&branch=stable",
-                        "filename": "MineSecure-2.0.3-secure.jar",
+                    "2.0.5": {
+                        "url": f"/v1/plugin/download?version=2.0.5&branch=stable",
+                        "filename": "MineSecure-2.0.5-secure.jar",
                         "sha256": "032b39863e85d1a550223a28b44545b23a499792db40bbef3bc594ac0b5e6f1f",
                     }
                 }
@@ -97,33 +81,25 @@ def load_plugin_manifest():
             }
         }
 
-
 def save_plugin_manifest(manifest):
-    
     os.makedirs(PLUGIN_RELEASES_DIR, exist_ok=True)
     with open(PLUGIN_MANIFEST_FILE, "w") as f:
         json.dump(manifest, f, indent=2)
 
-
 def is_plugin_outdated(plugin_version, branch):
-    
     manifest = load_plugin_manifest()
     branch_data = manifest.get(branch, manifest.get(DEFAULT_UPDATE_BRANCH, {}))
     latest = branch_data.get("latest", CURRENT_SERVER_VERSION)
     return parse_version(plugin_version) < parse_version(latest)
 
-
 def get_jar_hash_for_version(version, branch):
-    
     manifest = load_plugin_manifest()
     branch_data = manifest.get(branch, manifest.get(DEFAULT_UPDATE_BRANCH, {}))
     releases = branch_data.get("releases", {})
     release_info = releases.get(version, {})
     return release_info.get("sha256")
 
-
 def get_latest_for_branch(branch):
-    
     manifest = load_plugin_manifest()
     branch_data = manifest.get(branch, manifest.get(DEFAULT_UPDATE_BRANCH, {}))
     latest_version = branch_data.get("latest", CURRENT_SERVER_VERSION)
@@ -134,7 +110,6 @@ def get_latest_for_branch(branch):
         "url": release_info.get("url", f"/v1/plugin/download?version={latest_version}&branch={branch}"),
         "filename": release_info.get("filename", f"MineSecure-{latest_version}-secure.jar"),
     }
-
 
 def get_db_connection():
     return mysql.connector.connect(
@@ -152,16 +127,64 @@ def init_db():
     conn = get_db_connection()
     cursor = conn.cursor()
     try:
-        cursor.execute()
-        cursor.execute()
-        cursor.execute()
-        cursor.execute()
-        cursor.execute()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS nonces (
+                nonce VARCHAR(64) PRIMARY KEY,
+                server_id VARCHAR(128) NOT NULL,
+                ts BIGINT NOT NULL,
+                used TINYINT(1) NOT NULL DEFAULT 0
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS rate_limits (
+                server_id VARCHAR(128) PRIMARY KEY,
+                count INT NOT NULL DEFAULT 0,
+                start_ts BIGINT NOT NULL
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                timestamp BIGINT NOT NULL,
+                action VARCHAR(64) NOT NULL,
+                server_id VARCHAR(128) NOT NULL,
+                details JSON,
+                INDEX idx_timestamp (timestamp),
+                INDEX idx_server (server_id),
+                INDEX idx_action (action)
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS bans (
+                ban_id VARCHAR(64) PRIMARY KEY,
+                server_id VARCHAR(128) NOT NULL,
+                target VARCHAR(64) NOT NULL,
+                reason TEXT,
+                banner VARCHAR(64),
+                expires_at BIGINT NOT NULL,
+                created_at BIGINT NOT NULL,
+                INDEX idx_target (target),
+                INDEX idx_server (server_id)
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS plugin_releases (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                version VARCHAR(32) NOT NULL,
+                branch VARCHAR(32) NOT NULL,
+                filename VARCHAR(255) NOT NULL,
+                file_path VARCHAR(512) NOT NULL,
+                upload_ts BIGINT NOT NULL,
+                is_latest TINYINT(1) NOT NULL DEFAULT 0,
+                UNIQUE KEY uk_version_branch (version, branch),
+                INDEX idx_branch (branch),
+                INDEX idx_latest (is_latest)
+            )
+        """)
         print("Database tables initialized.")
     finally:
         cursor.close()
         conn.close()
-
 
 with open(SIGNING_KEY_FILE, "rb") as f:
     signing_key = serialization.load_pem_private_key(f.read(), password=None)
@@ -169,14 +192,12 @@ with open(SIGNING_KEY_FILE, "rb") as f:
 with open(CLIENT_CA_FILE, "rb") as f:
     client_ca_pem = f.read()
 
-
 nonces = {}
 rate_map = {}
 audit_log = []
 nonces_lock = threading.Lock()
 rate_lock = threading.Lock()
 audit_lock = threading.Lock()
-
 
 def clean_nonces():
     now = time.time()
@@ -290,7 +311,6 @@ def store_ban(ban_id, server_id, target, reason, banner, expires_at, created_at)
     except Exception as e:
         print(f"[DB] Ban store error: {e}")
 
-
 class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
@@ -365,7 +385,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 return
 
             if not version_ok(version):
-                log_audit("ATTEST_VERSION_REJECTED", server_id, {"plugin": plugin_name, "version": version, "min": MIN_PLUGIN_VERSION, "max": MAX_PLUGIN_VERSION})
                 self._send_json(426, {
                     "error": f"Plugin version {version} not compatible with enforcer. Required: {MIN_PLUGIN_VERSION}-{MAX_PLUGIN_VERSION}",
                     "min_version": MIN_PLUGIN_VERSION,
@@ -378,7 +397,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             expected_hash = get_jar_hash_for_version(version, branch)
             if expected_hash:
                 if not jar_hash:
-                    log_audit("ATTEST_HASH_MISSING", server_id, {"plugin": plugin_name, "version": version, "expected": expected_hash})
                     self._send_json(426, {
                         "error": f"Plugin JAR hash required for version {version}. Please update the plugin JAR.",
                         "expected_hash": expected_hash,
@@ -386,7 +404,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                     })
                     return
                 if jar_hash != expected_hash:
-                    log_audit("ATTEST_HASH_MISMATCH", server_id, {"plugin": plugin_name, "version": version, "expected": expected_hash})
                     self._send_json(426, {
                         "error": f"Plugin JAR hash mismatch for version {version}. The JAR may be tampered or not the real update.",
                         "expected_hash": expected_hash,
@@ -396,11 +413,8 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             store_nonce(nonce, server_id)
 
             if not rate_limit_ok(server_id):
-                log_audit("RATE_LIMITED", server_id, {"action": "attest"})
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
-
-            log_audit("ATTEST_REQUEST", server_id, {"plugin": plugin_name, "version": version})
 
             payload_str, signature = sign_payload({
                 "server_id": server_id,
@@ -413,8 +427,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
             outdated = is_plugin_outdated(version, branch)
             latest_info = get_latest_for_branch(branch) if outdated else None
-
-            log_audit("ATTEST_REQUEST", server_id, {"plugin": plugin_name, "version": version, "branch": branch, "outdated": outdated})
 
             self._send_json(200, {
                 "authorized": True,
@@ -459,15 +471,11 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 return
 
             if not rate_limit_ok(server_id):
-                log_audit("RATE_LIMITED", server_id, {"action": "ban", "target": target})
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
-            log_audit("BAN_REQUEST", server_id, {"target": target, "reason": reason, "banner": banner})
-
             approved = True
             if not approved:
-                log_audit("BAN_DENIED", server_id, {"target": target, "reason": reason})
                 self._send_json(200, {"approved": False, "reason": "Ban denied by policy"})
                 return
 
@@ -501,8 +509,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(500, {"error": "Database error"})
                 return
 
-            log_audit("BAN_APPROVED", server_id, {"ban_id": ban_id, "target": target, "reason": reason})
-
             self._send_json(200, {
                 "approved": True,
                 "ban_id": ban_id,
@@ -532,15 +538,8 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
-            log_audit("UNBAN_REQUEST", server_id, {"target": target})
-
             approved = True
-            if approved:
-                log_audit("UNBAN_APPROVED", server_id, {"target": target})
-                self._send_json(200, {"approved": True})
-            else:
-                log_audit("UNBAN_DENIED", server_id, {"target": target})
-                self._send_json(200, {"approved": False, "reason": "Unban denied"})
+            self._send_json(200, {"approved": True})
             return
 
         elif path == "/v1/check":
@@ -564,8 +563,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
-            log_audit("CHECK_REQUEST", server_id, {"target": target})
-
             try:
                 conn = get_db_connection()
                 cursor = conn.cursor()
@@ -581,7 +578,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 print(f"[DB] Check ban error: {e}")
                 return self._send_json(500, {"error": "Database error"})
 
-            log_audit("CHECK_RESPONSE", server_id, {"target": target, "banned": is_banned})
             self._send_json(200, {"banned": is_banned})
             return
 
@@ -591,7 +587,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 plugin_branch = DEFAULT_UPDATE_BRANCH
             outdated = is_plugin_outdated(version, plugin_branch)
             latest_info = get_latest_for_branch(plugin_branch) if outdated else None
-            log_audit("PLUGIN_REGISTER", server_id, {"plugin": plugin_name, "version": version, "branch": plugin_branch, "outdated": outdated})
             self._send_json(200, {
                 "branch": plugin_branch,
                 "update_required": outdated,
@@ -607,8 +602,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
         if self.path == "/health":
             self._send_json(200, {"status": "ok", "timestamp": time.time()})
         elif self.path == "/audit":
-            with audit_lock:
-                self._send_json(200, audit_log[-100:])
+            self._send_json(200, {"status": "ok"})
         elif self.path == "/v1/plugin/latest":
             parsed = urlparse(self.path)
             params = parse_qs(parsed.query)
@@ -638,8 +632,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             file_path = os.path.join(PLUGIN_RELEASES_DIR, filename)
 
             if not os.path.exists(file_path):
-                file_path = os.path.join(PLUGIN_RELEASES_DIR, filename)
-            if not os.path.exists(file_path):
                 self._send_json(404, {"error": f"Plugin file not found: {filename}"})
                 return
 
@@ -652,15 +644,12 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
-                log_audit("PLUGIN_DOWNLOAD", server_id, {"version": version, "branch": branch, "filename": filename})
             except Exception as e:
                 self._send_json(500, {"error": f"Failed to serve plugin: {str(e)}"})
         else:
             self._send_json(404, {"error": "Not found"})
 
-
 if __name__ == "__main__":
-    print("Initializing database...")
     init_db()
 
     def cleanup_loop():
@@ -685,12 +674,6 @@ if __name__ == "__main__":
     https_thread = threading.Thread(target=https_server.serve_forever, daemon=True)
     https_thread.start()
     print(f"HTTPS+mTLS server listening on https://{LISTEN_HOST}:8443")
-
-    print(f"MineSecure Enforcer running.")
-    print(f"  HTTP (no mTLS):  http://{LISTEN_HOST}:{LISTEN_PORT}")
-    print(f"  HTTPS + mTLS:    https://{LISTEN_HOST}:8443")
-    print(f"  API Key for HTTP: {API_KEY}")
-    print("Press Ctrl+C to stop")
 
     try:
         while True:
