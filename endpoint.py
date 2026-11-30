@@ -527,6 +527,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 "approved": True,
                 "ban_id": ban_id,
                 "target": target,
+                "payload": payload_str,
                 "signature": signature,
             })
             return
