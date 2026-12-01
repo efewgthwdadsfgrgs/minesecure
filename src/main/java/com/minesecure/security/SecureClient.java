@@ -307,17 +307,17 @@ public class SecureClient {
         }
 
         File currentJar = new File(plugin.getClass().getProtectionDomain().getCodeSource().getLocation().toURI());
-        File backupJar = new File(currentJar.getParentFile(), currentJar.getName() + ".bak." + System.currentTimeMillis());
         File newJar = new File(currentJar.getParentFile(), "MineSecure-" + latestVersion + "-secure.jar");
+        File tempJar = new File(currentJar.getParentFile(), "MineSecure-" + latestVersion + "-secure.jar.tmp." + System.currentTimeMillis());
 
         if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Current JAR: " + currentJar.getAbsolutePath());
-        plugin.getLogger().info("[MineSecure DEBUG] Backup JAR: " + backupJar.getAbsolutePath());
+        plugin.getLogger().info("[MineSecure DEBUG] Temp JAR: " + tempJar.getAbsolutePath());
         plugin.getLogger().info("[MineSecure DEBUG] New JAR: " + newJar.getAbsolutePath());
         }
 
         try (InputStream is = conn.getInputStream();
-             FileOutputStream fos = new FileOutputStream(newJar)) {
+             FileOutputStream fos = new FileOutputStream(tempJar)) {
             byte[] buf = new byte[8192];
             int read;
             while ((read = is.read(buf)) != -1) {
@@ -327,21 +327,56 @@ public class SecureClient {
         conn.disconnect();
 
         if (currentJar.exists()) {
+            shredFile(currentJar);
             if (!currentJar.delete()) {
-                plugin.getLogger().severe("[MineSecure DEBUG] Failed to delete old JAR: " + currentJar.getAbsolutePath());
-                return false;
+                plugin.getLogger().severe("[MineSecure DEBUG] Failed to delete old JAR after shredding: " + currentJar.getAbsolutePath());
+                currentJar.deleteOnExit();
             }
-            plugin.getLogger().info("[MineSecure DEBUG] Deleted old JAR: " + currentJar.getName());
+            plugin.getLogger().info("[MineSecure DEBUG] Shredded and deleted old JAR: " + currentJar.getName());
         }
 
-        if (!newJar.renameTo(currentJar)) {
+        if (!tempJar.renameTo(currentJar)) {
             plugin.getLogger().severe("[MineSecure DEBUG] Failed to replace JAR with new version");
             return false;
         }
 
-        plugin.getLogger().info("[MineSecure DEBUG] Plugin auto-update complete. Old JAR deleted, new JAR in place.");
+        plugin.getLogger().info("[MineSecure DEBUG] Plugin auto-update complete. Old JAR shredded, new JAR in place.");
         plugin.getLogger().info("[MineSecure DEBUG] ===== PLUGIN AUTO-UPDATE DONE =====");
+
+        plugin.getLogger().severe("[MineSecure DEBUG] Auto-update complete. Killing server process for restart...");
+        try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+        Runtime.getRuntime().halt(0);
         return true;
+    }
+
+    private void shredFile(File file) throws Exception {
+        if (!file.exists() || !file.canWrite()) {
+            return;
+        }
+        long length = file.length();
+        if (length == 0) {
+            return;
+        }
+        java.util.Random random = new java.util.Random();
+        byte[] buffer = new byte[8192];
+
+        for (int pass = 0; pass < 3; pass++) {
+            try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file, "rw")) {
+                long pos = 0;
+                while (pos < length) {
+                    int toWrite = (int) Math.min(buffer.length, length - pos);
+                    random.nextBytes(buffer);
+                    raf.seek(pos);
+                    raf.write(buffer, 0, toWrite);
+                    pos += toWrite;
+                }
+            }
+        }
+
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(file, "rw")) {
+            raf.seek(0);
+            raf.write(new byte[(int) length]);
+        }
     }
 
     private static int[] parseVersionParts(String version) {
