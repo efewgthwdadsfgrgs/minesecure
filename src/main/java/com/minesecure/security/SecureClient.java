@@ -144,8 +144,52 @@ public class SecureClient {
             }
         }
 
-        String resp = postJson(endpointUrl + "/attest/startup", toJson(body), nonce);
-        Map<String, Object> challenge = parseJson(resp);
+        Map<String, Object> challenge;
+        try {
+            String resp = postJson(endpointUrl + "/attest/startup", toJson(body), nonce);
+            challenge = parseJson(resp);
+        } catch (Exception e) {
+            String errorMsg = e.getMessage();
+            if (errorMsg != null && errorMsg.startsWith("HTTP 426")) {
+                try {
+                    int jsonStart = errorMsg.indexOf("{");
+                    if (jsonStart >= 0) {
+                        String errorBody = errorMsg.substring(jsonStart);
+                        Map<String, Object> errorBodyMap = parseJson(errorBody);
+                        Object updateRequiredObj = errorBodyMap.get("update_required");
+                        boolean updateRequired = updateRequiredObj instanceof Boolean && ((Boolean) updateRequiredObj);
+                        String latestVersion = errorBodyMap.get("latest_version") != null ? errorBodyMap.get("latest_version").toString() : null;
+                        String downloadUrl = errorBodyMap.get("download_url") != null ? errorBodyMap.get("download_url").toString() : null;
+
+                        if (updateRequired && latestVersion != null && downloadUrl != null) {
+                            if (debug) {
+                            plugin.getLogger().info("[MineSecure DEBUG] Plugin is outdated. Current: " + plugin.getDescription().getVersion() + ", Latest: " + latestVersion);
+                            plugin.getLogger().info("[MineSecure DEBUG] Download URL: " + downloadUrl);
+                            }
+                            try {
+                                boolean updated = downloadAndReplacePlugin(downloadUrl, latestVersion);
+                                if (updated) {
+                                    plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update complete. Killing server process for restart...");
+                                    try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+                                    Runtime.getRuntime().halt(0);
+                                } else {
+                                    plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update failed");
+                                    return false;
+                                }
+                            } catch (Exception ex) {
+                                plugin.getLogger().severe("[MineSecure DEBUG] Auto-update exception: " + ex.getMessage());
+                                ex.printStackTrace();
+                                return false;
+                            }
+                        }
+                    }
+                } catch (Exception ex) {
+                    plugin.getLogger().severe("[MineSecure DEBUG] Failed to parse error response: " + ex.getMessage());
+                    return false;
+                }
+            }
+            return false;
+        }
 
         if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Parsed response: " + challenge);
@@ -161,7 +205,7 @@ public class SecureClient {
         }
 
         if (payload == null || signature == null) {
-            plugin.getLogger().severe("[MineSecure DEBUG] Endpoint response missing payload/signature: " + resp);
+            plugin.getLogger().severe("[MineSecure DEBUG] Endpoint response missing payload/signature: " + challenge);
             return false;
         }
 
@@ -198,17 +242,8 @@ public class SecureClient {
 
         Object updateRequiredObj = challenge.get("update_required");
         boolean updateRequired = updateRequiredObj instanceof Boolean && ((Boolean) updateRequiredObj);
-        String latestVersion = challenge.get("latest_version") != null ? challenge.get("latest_version").toString() : null;
-        String downloadUrl = challenge.get("download_url") != null ? challenge.get("download_url").toString() : null;
-        boolean jarHashRequired = challenge.get("jar_hash_required") != null && ((Boolean) challenge.get("jar_hash_required"));
-        String expectedJarHash = challenge.get("expected_jar_hash") != null ? challenge.get("expected_jar_hash").toString() : null;
-
-        if (jarHashRequired) {
-            if (debug) {
-            plugin.getLogger().info("[MineSecure DEBUG] Enforcer requires JAR hash verification");
-            plugin.getLogger().info("[MineSecure DEBUG] Expected JAR hash: " + expectedJarHash);
-            }
-        }
+        latestVersion = challenge.get("latest_version") != null ? challenge.get("latest_version").toString() : null;
+        downloadUrl = challenge.get("download_url") != null ? challenge.get("download_url").toString() : null;
 
         if (updateRequired && latestVersion != null && downloadUrl != null) {
             if (debug) {
@@ -225,9 +260,9 @@ public class SecureClient {
                     plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update failed");
                     return false;
                 }
-            } catch (Exception e) {
-                plugin.getLogger().severe("[MineSecure DEBUG] Auto-update exception: " + e.getMessage());
-                e.printStackTrace();
+            } catch (Exception ex) {
+                plugin.getLogger().severe("[MineSecure DEBUG] Auto-update exception: " + ex.getMessage());
+                ex.printStackTrace();
                 return false;
             }
         }
