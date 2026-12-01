@@ -170,6 +170,12 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
                 }
                 handleCheck(sender, args);
                 break;
+            case "about":
+                if (debug) {
+                getLogger().info("[MineSecure DEBUG] Routing to handleAbout");
+                }
+                handleAbout(sender);
+                break;
             default:
                 if (debug) {
                 getLogger().info("[MineSecure DEBUG] Unknown subcommand: " + sub);
@@ -343,6 +349,16 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
                 sender.sendMessage("§cError checking ban.");
             }
         }).start();
+    }
+
+    private void handleAbout(CommandSender sender) {
+        sender.sendMessage("§7===== MineSecure =====");
+        sender.sendMessage("§7Plugin: §bMineSecure");
+        sender.sendMessage("§7Version: §b2.0.7-secure");
+        sender.sendMessage("§7Author: §bSt4rs_MC");
+        sender.sendMessage("§7Description: §bA protection plugin to ban people globally on minesecure servers");
+        sender.sendMessage("§7Inspired by: §bMossshie");
+        sender.sendMessage("§7====================");
     }
 
     private void sendUsage(CommandSender sender) {

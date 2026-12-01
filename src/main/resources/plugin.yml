@@ -2,10 +2,11 @@ name: MineSecure
 version: "2.0.7-secure"
 main: com.minesecure.MineSecure
 api-version: "1.20"
+description: A protection plugin to ban people globally on minesecure servers by St4rs_MC and was inspired by Mossshie which who died
 commands:
   minesecure:
     description: Global ban management
-    usage: /minesecure <ban|unban|check> <player> [reason]
+    usage: /minesecure <ban|unban|check|about> <player> [reason]
     aliases: [ms]
 permissions:
   minesecure.ban:
