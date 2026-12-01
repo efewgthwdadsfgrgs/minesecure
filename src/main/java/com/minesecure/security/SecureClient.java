@@ -145,6 +145,8 @@ public class SecureClient {
         }
 
         Map<String, Object> challenge;
+        String latestVersion = null;
+        String downloadUrl = null;
         try {
             String resp = postJson(endpointUrl + "/attest/startup", toJson(body), nonce);
             challenge = parseJson(resp);
@@ -158,8 +160,8 @@ public class SecureClient {
                         Map<String, Object> errorBodyMap = parseJson(errorBody);
                         Object updateRequiredObj = errorBodyMap.get("update_required");
                         boolean updateRequired = updateRequiredObj instanceof Boolean && ((Boolean) updateRequiredObj);
-                        String latestVersion = errorBodyMap.get("latest_version") != null ? errorBodyMap.get("latest_version").toString() : null;
-                        String downloadUrl = errorBodyMap.get("download_url") != null ? errorBodyMap.get("download_url").toString() : null;
+                        latestVersion = errorBodyMap.get("latest_version") != null ? errorBodyMap.get("latest_version").toString() : null;
+                        downloadUrl = errorBodyMap.get("download_url") != null ? errorBodyMap.get("download_url").toString() : null;
 
                         if (updateRequired && latestVersion != null && downloadUrl != null) {
                             if (debug) {
