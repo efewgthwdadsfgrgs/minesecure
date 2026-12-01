@@ -386,6 +386,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Stale timestamp"})
                 return
 
+            # --- Version check (enforcer side) ---
             if not version_ok(version):
                 latest_info = get_latest_for_branch(branch)
                 self._send_json(426, {
@@ -399,6 +400,22 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 })
                 return
 
+            # If plugin is outdated (not the latest on this branch), force auto-update before attestation.
+            outdated = is_plugin_outdated(version, branch)
+            if outdated:
+                latest_info = get_latest_for_branch(branch)
+                self._send_json(426, {
+                    "error": f"Plugin version {version} is outdated. Latest: {latest_info['version'] if latest_info else 'unknown'}",
+                    "min_version": MIN_PLUGIN_VERSION,
+                    "max_version": MAX_PLUGIN_VERSION,
+                    "server_version": CURRENT_SERVER_VERSION,
+                    "update_required": True,
+                    "latest_version": latest_info["version"] if latest_info else version,
+                    "download_url": latest_info["url"] if latest_info else "",
+                })
+                return
+
+            # Version is current. Proceed with JAR hash verification.
             jar_hash = body.get("jar_hash")
             expected_hash = get_jar_hash_for_version(version, branch)
             if expected_hash:
@@ -422,7 +439,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
-            log_audit("ATTEST_REQUEST", server_id, {"plugin": plugin_name, "version": version})
+            log_audit("ATTEST_REQUEST", server_id, {"plugin": plugin_name, "version": version, "branch": branch, "outdated": False})
 
             payload_str, signature = sign_payload({
                 "server_id": server_id,
@@ -432,11 +449,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 "plugin": plugin_name,
                 "version": version,
             })
-
-            outdated = is_plugin_outdated(version, branch)
-            latest_info = get_latest_for_branch(branch) if outdated else None
-
-            log_audit("ATTEST_REQUEST", server_id, {"plugin": plugin_name, "version": version, "branch": branch, "outdated": outdated})
 
             self._send_json(200, {
                 "authorized": True,
@@ -449,9 +461,9 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 "plugin": plugin_name,
                 "version": version,
                 "branch": branch,
-                "update_required": outdated,
-                "latest_version": latest_info["version"] if latest_info else version,
-                "download_url": latest_info["url"] if latest_info else "",
+                "update_required": False,
+                "latest_version": version,
+                "download_url": "",
                 "jar_hash_required": bool(expected_hash),
                 "expected_jar_hash": expected_hash or "",
                 "nonce": nonce,
@@ -637,6 +649,23 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 branch = DEFAULT_UPDATE_BRANCH
             latest_info = get_latest_for_branch(branch)
             self._send_json(200, latest_info)
+        elif self.path == "/v1/plugin/update-check":
+            parsed = urlparse(self.path)
+            params = parse_qs(parsed.query)
+            version = params.get("version", ["0.0.0"])[0]
+            branch = params.get("branch", [DEFAULT_UPDATE_BRANCH])[0]
+            if branch not in PLUGIN_UPDATE_BRANCHES:
+                branch = DEFAULT_UPDATE_BRANCH
+            outdated = is_plugin_outdated(version, branch)
+            latest_info = get_latest_for_branch(branch) if outdated else None
+            self._send_json(200, {
+                "version": version,
+                "branch": branch,
+                "outdated": outdated,
+                "update_required": outdated,
+                "latest_version": latest_info["version"] if latest_info else version,
+                "download_url": latest_info["url"] if latest_info else "",
+            })
         elif self.path.startswith("/v1/plugin/download"):
             parsed = urlparse(self.path)
             params = parse_qs(parsed.query)
