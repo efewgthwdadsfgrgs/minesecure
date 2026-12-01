@@ -1,5 +1,5 @@
 name: MineSecure
-version: "2.0.8-secure"
+version: "2.0.9-secure"
 main: com.minesecure.MineSecure
 api-version: "1.20"
 description: A protection plugin to ban people globally on minesecure servers by St4rs_MC and was inspired by Mossshie which who died
