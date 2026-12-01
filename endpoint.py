@@ -66,7 +66,7 @@ def load_plugin_manifest():
     except (FileNotFoundError, json.JSONDecodeError):
         return {
             "stable": {
-                "latest": "2.0.7",
+                "latest": "2.0.8",
                 "releases": {
                     "2.0.7": {
                         "url": f"/v1/plugin/download?version=2.0.7&branch=stable",
