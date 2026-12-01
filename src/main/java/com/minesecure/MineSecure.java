@@ -354,7 +354,7 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
     private void handleAbout(CommandSender sender) {
         sender.sendMessage("§7===== MineSecure =====");
         sender.sendMessage("§7Plugin: §bMineSecure");
-        sender.sendMessage("§7Version: §b2.0.7-secure");
+        sender.sendMessage("§7Version: §b" + getDescription().getVersion());
         sender.sendMessage("§7Author: §bSt4rs_MC");
         sender.sendMessage("§7Description: §bA protection plugin to ban people globally on minesecure servers");
         sender.sendMessage("§7Inspired by: §bMossshie");
