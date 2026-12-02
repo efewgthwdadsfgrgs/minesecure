@@ -162,14 +162,16 @@ public class SecureClient {
                         boolean updateRequired = updateRequiredObj instanceof Boolean && ((Boolean) updateRequiredObj);
                         latestVersion = errorBodyMap.get("latest_version") != null ? errorBodyMap.get("latest_version").toString() : null;
                         downloadUrl = errorBodyMap.get("download_url") != null ? errorBodyMap.get("download_url").toString() : null;
+                        String expectedSha256 = errorBodyMap.get("expected_sha256") != null ? errorBodyMap.get("expected_sha256").toString() : null;
 
                         if (updateRequired && latestVersion != null && downloadUrl != null) {
                             if (debug) {
                             plugin.getLogger().info("[MineSecure DEBUG] Plugin is outdated. Current: " + plugin.getDescription().getVersion() + ", Latest: " + latestVersion);
                             plugin.getLogger().info("[MineSecure DEBUG] Download URL: " + downloadUrl);
+                            plugin.getLogger().info("[MineSecure DEBUG] Expected SHA256: " + expectedSha256);
                             }
                             try {
-                                boolean updated = downloadAndReplacePlugin(downloadUrl, latestVersion);
+                                boolean updated = downloadAndReplacePlugin(downloadUrl, latestVersion, expectedSha256);
                                 if (updated) {
                                     plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update complete. Killing server process for restart...");
                                     try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
@@ -246,14 +248,16 @@ public class SecureClient {
         boolean updateRequired = updateRequiredObj instanceof Boolean && ((Boolean) updateRequiredObj);
         latestVersion = challenge.get("latest_version") != null ? challenge.get("latest_version").toString() : null;
         downloadUrl = challenge.get("download_url") != null ? challenge.get("download_url").toString() : null;
+        String expectedSha256 = challenge.get("expected_sha256") != null ? challenge.get("expected_sha256").toString() : null;
 
         if (updateRequired && latestVersion != null && downloadUrl != null) {
             if (debug) {
             plugin.getLogger().info("[MineSecure DEBUG] Plugin is outdated. Current: " + pluginVersion + ", Latest: " + latestVersion);
             plugin.getLogger().info("[MineSecure DEBUG] Download URL: " + downloadUrl);
+            plugin.getLogger().info("[MineSecure DEBUG] Expected SHA256: " + expectedSha256);
             }
             try {
-                boolean updated = downloadAndReplacePlugin(downloadUrl, latestVersion);
+                boolean updated = downloadAndReplacePlugin(downloadUrl, latestVersion, expectedSha256);
                 if (updated) {
                     plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update complete. Killing server process for restart...");
                     try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
@@ -277,10 +281,11 @@ public class SecureClient {
         return authorized != null && authorized;
     }
 
-    private boolean downloadAndReplacePlugin(String downloadUrl, String latestVersion) throws Exception {
+    private boolean downloadAndReplacePlugin(String downloadUrl, String latestVersion, String expectedSha256) throws Exception {
         if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] ===== PLUGIN AUTO-UPDATE =====");
         plugin.getLogger().info("[MineSecure DEBUG] Downloading from: " + downloadUrl);
+        plugin.getLogger().info("[MineSecure DEBUG] Expected SHA256: " + expectedSha256);
         }
 
         String fullUrl = downloadUrl;
@@ -316,6 +321,7 @@ public class SecureClient {
         plugin.getLogger().info("[MineSecure DEBUG] New JAR: " + newJar.getAbsolutePath());
         }
 
+        // Download to temp file while old JAR is still running in memory
         try (InputStream is = conn.getInputStream();
              FileOutputStream fos = new FileOutputStream(tempJar)) {
             byte[] buf = new byte[8192];
@@ -326,6 +332,21 @@ public class SecureClient {
         }
         conn.disconnect();
 
+        // Verify SHA256 of downloaded file before replacing
+        String actualSha256 = computeFileSha256(tempJar);
+        if (debug) {
+        plugin.getLogger().info("[MineSecure DEBUG] Actual SHA256: " + actualSha256);
+        }
+        if (expectedSha256 != null && !expectedSha256.isEmpty()) {
+            if (!expectedSha256.equalsIgnoreCase(actualSha256)) {
+                plugin.getLogger().severe("[MineSecure DEBUG] SHA256 MISMATCH! Expected: " + expectedSha256 + ", Actual: " + actualSha256);
+                tempJar.delete();
+                return false;
+            }
+            plugin.getLogger().info("[MineSecure DEBUG] SHA256 verification PASSED");
+        }
+
+        // Shred the old JAR: overwrite before deletion
         if (currentJar.exists()) {
             shredFile(currentJar);
             if (!currentJar.delete()) {
@@ -335,18 +356,37 @@ public class SecureClient {
             plugin.getLogger().info("[MineSecure DEBUG] Shredded and deleted old JAR: " + currentJar.getName());
         }
 
+        // Rename new JAR into place (atomic replace)
         if (!tempJar.renameTo(currentJar)) {
-            plugin.getLogger().severe("[MineSecure DEBUG] Failed to replace JAR with new version");
+            plugin.getLogger().severe("[MineSecure DEBUG] Failed to rename new JAR into place");
             return false;
         }
 
-        plugin.getLogger().info("[MineSecure DEBUG] Plugin auto-update complete. Old JAR shredded, new JAR in place.");
+        plugin.getLogger().info("[MineSecure DEBUG] Plugin auto-update complete. Old JAR shredded, new JAR renamed into place.");
         plugin.getLogger().info("[MineSecure DEBUG] ===== PLUGIN AUTO-UPDATE DONE =====");
 
+        // Kill the instance so the server restarts with the new JAR
         plugin.getLogger().severe("[MineSecure DEBUG] Auto-update complete. Killing server process for restart...");
         try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
         Runtime.getRuntime().halt(0);
         return true;
+    }
+
+    private String computeFileSha256(File file) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        try (FileInputStream fis = new FileInputStream(file)) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = fis.read(buffer)) != -1) {
+                md.update(buffer, 0, read);
+            }
+        }
+        byte[] hashBytes = md.digest();
+        StringBuilder sb = new StringBuilder();
+        for (byte b : hashBytes) {
+            sb.append(String.format("%02x", b));
+        }
+        return sb.toString();
     }
 
     private void shredFile(File file) throws Exception {
