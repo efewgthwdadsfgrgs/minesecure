@@ -109,6 +109,7 @@ def get_latest_for_branch(branch):
         "version": latest_version,
         "url": release_info.get("url", f"/v1/plugin/download?version={latest_version}&branch={branch}"),
         "filename": release_info.get("filename", f"MineSecure-{latest_version}-secure.jar"),
+        "sha256": release_info.get("sha256", ""),
     }
 
 def get_db_connection():
