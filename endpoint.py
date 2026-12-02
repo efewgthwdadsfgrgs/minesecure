@@ -503,10 +503,6 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(200, {"approved": False, "reason": "Ban denied by policy"})
                 return
 
-            ban_id = "ban-" + base64.b64encode(os.urandom(8)).decode("ascii")
-            expires_at = 0
-            created_at = int(time.time())
-
             # Optional uuid/ip from client for minesecure_bans table
             ban_uuid = body.get("uuid", "")
             ban_ip = body.get("ip", "")
@@ -515,31 +511,25 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             banned_at_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
 
             payload_str, signature = sign_payload({
-                "ban_id": ban_id,
-                "server_id": server_id,
-                "target": target,
+                "username": target,
+                "uuid": ban_uuid,
+                "ip": ban_ip,
                 "reason": reason,
-                "banner": banner,
-                "expires_at": expires_at,
+                "banned_by": banner,
+                "banned_at": banned_at_str,
+                "unbanned": 0,
+                "banned_until": None,
                 "timestamp": time.time(),
             })
 
             try:
                 conn = get_db_connection()
                 cursor = conn.cursor()
-                # Insert into minesecure_bans (main/product table)
                 cursor.execute(
                     "INSERT INTO minesecure_bans (username, uuid, ip, reason, banned_by, banned_at, unbanned, banned_until) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                     "ON DUPLICATE KEY UPDATE reason=VALUES(reason), banned_by=VALUES(banned_by), unbanned=VALUES(unbanned), banned_until=VALUES(banned_until)",
                     (target, ban_uuid, ban_ip, reason, banner, banned_at_str, 0, None)
-                )
-                # Also insert into bans table for backward compatibility
-                cursor.execute(
-                    "INSERT INTO bans (ban_id, server_id, target, reason, banner, expires_at, created_at) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s) "
-                    "ON DUPLICATE KEY UPDATE reason=VALUES(reason), banner=VALUES(banner), expires_at=VALUES(expires_at)",
-                    (ban_id, server_id, target, reason, banner, expires_at, created_at)
                 )
                 cursor.close()
                 conn.close()
@@ -548,11 +538,10 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(500, {"error": f"Database error: {str(e)}"})
                 return
 
-            log_audit("BAN_APPROVED", server_id, {"ban_id": ban_id, "target": target, "reason": reason})
+            log_audit("BAN_APPROVED", server_id, {"target": target, "reason": reason})
 
             self._send_json(200, {
                 "approved": True,
-                "ban_id": ban_id,
                 "target": target,
                 "payload": payload_str,
                 "signature": signature,
