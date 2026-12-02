@@ -397,6 +397,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                     "update_required": True,
                     "latest_version": latest_info["version"] if latest_info else version,
                     "download_url": latest_info["url"] if latest_info else "",
+                    "expected_sha256": latest_info["sha256"] if latest_info else "",
                 })
                 return
 
@@ -412,6 +413,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                     "update_required": True,
                     "latest_version": latest_info["version"] if latest_info else version,
                     "download_url": latest_info["url"] if latest_info else "",
+                    "expected_sha256": latest_info["sha256"] if latest_info else "",
                 })
                 return
 
