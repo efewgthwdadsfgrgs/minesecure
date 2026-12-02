@@ -507,6 +507,10 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             expires_at = 0
             created_at = int(time.time())
 
+            # Optional uuid/ip from client for minesecure_bans table
+            ban_uuid = body.get("uuid", "")
+            ban_ip = body.get("ip", "")
+
             payload_str, signature = sign_payload({
                 "ban_id": ban_id,
                 "server_id": server_id,
@@ -520,6 +524,14 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             try:
                 conn = get_db_connection()
                 cursor = conn.cursor()
+                # Insert into minesecure_bans (main/product table)
+                cursor.execute(
+                    "INSERT INTO minesecure_bans (username, uuid, ip, reason, banned_by, banned_at, unbanned, banned_until) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                    "ON DUPLICATE KEY UPDATE reason=VALUES(reason), banned_by=VALUES(banned_by), unbanned=VALUES(unbanned), banned_until=VALUES(banned_until)",
+                    (target, ban_uuid, ban_ip, reason, banner, int(time.time()), 0, None)
+                )
+                # Also insert into bans table for backward compatibility
                 cursor.execute(
                     "INSERT INTO bans (ban_id, server_id, target, reason, banner, expires_at, created_at) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s) "
@@ -530,7 +542,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 conn.close()
             except Exception as e:
                 print(f"[DB] Ban store error: {e}")
-                self._send_json(500, {"error": "Database error"})
+                self._send_json(500, {"error": f"Database error: {str(e)}"})
                 return
 
             log_audit("BAN_APPROVED", server_id, {"ban_id": ban_id, "target": target, "reason": reason})
@@ -567,13 +579,21 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
             log_audit("UNBAN_REQUEST", server_id, {"target": target})
 
-            approved = True
-            if approved:
-                log_audit("UNBAN_APPROVED", server_id, {"target": target})
-                self._send_json(200, {"approved": True})
-            else:
-                log_audit("UNBAN_DENIED", server_id, {"target": target})
-                self._send_json(200, {"approved": False, "reason": "Unban denied"})
+            try:
+                conn = get_db_connection()
+                cursor = conn.cursor()
+                cursor.execute(
+                    "UPDATE minesecure_bans SET unbanned = 1 WHERE username = %s AND unbanned = 0",
+                    (target,)
+                )
+                cursor.close()
+                conn.close()
+            except Exception as e:
+                print(f"[DB] Unban store error: {e}")
+                return self._send_json(500, {"error": "Database error"})
+
+            log_audit("UNBAN_APPROVED", server_id, {"target": target})
+            self._send_json(200, {"approved": True})
             return
 
         elif path == "/v1/check":
@@ -603,7 +623,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 conn = get_db_connection()
                 cursor = conn.cursor()
                 cursor.execute(
-                    "SELECT expires_at FROM bans WHERE target = %s AND (expires_at = 0 OR expires_at > %s)",
+                    "SELECT id FROM minesecure_bans WHERE username = %s AND unbanned = 0 AND (banned_until IS NULL OR banned_until > %s)",
                     (target, int(time.time()))
                 )
                 row = cursor.fetchone()
@@ -612,7 +632,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 is_banned = row is not None
             except Exception as e:
                 print(f"[DB] Check ban error: {e}")
-                return self._send_json(500, {"error": "Database error"})
+                return self._send_json(500, {"error": f"Database error: {str(e)}"})
 
             log_audit("CHECK_RESPONSE", server_id, {"target": target, "banned": is_banned})
             self._send_json(200, {"banned": is_banned})
