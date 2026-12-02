@@ -511,6 +511,9 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             ban_uuid = body.get("uuid", "")
             ban_ip = body.get("ip", "")
 
+            # Format timestamp for MySQL timestamp/datetime column
+            banned_at_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+
             payload_str, signature = sign_payload({
                 "ban_id": ban_id,
                 "server_id": server_id,
@@ -529,7 +532,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                     "INSERT INTO minesecure_bans (username, uuid, ip, reason, banned_by, banned_at, unbanned, banned_until) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                     "ON DUPLICATE KEY UPDATE reason=VALUES(reason), banned_by=VALUES(banned_by), unbanned=VALUES(unbanned), banned_until=VALUES(banned_until)",
-                    (target, ban_uuid, ban_ip, reason, banner, int(time.time()), 0, None)
+                    (target, ban_uuid, ban_ip, reason, banner, banned_at_str, 0, None)
                 )
                 # Also insert into bans table for backward compatibility
                 cursor.execute(
