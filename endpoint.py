@@ -36,9 +36,9 @@ RATE_LIMIT_PER_MIN = 10
 NONCE_TTL_SECONDS = 300
 API_KEY = os.environ.get("API_KEY", "minesecure-api-key-change-me")
 
-MIN_PLUGIN_VERSION = "2.1.1"
-MAX_PLUGIN_VERSION = "2.1.1"
-CURRENT_SERVER_VERSION = "2.1.1"
+MIN_PLUGIN_VERSION = "2.1.2"
+MAX_PLUGIN_VERSION = "2.1.2"
+CURRENT_SERVER_VERSION = "2.1.2"
 
 def parse_version(version_str):
     try:
