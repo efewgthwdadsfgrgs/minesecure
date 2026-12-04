@@ -672,7 +672,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 cursor = conn.cursor()
                 cursor.execute(
                     "SELECT reason, banned_by, banned_at, banned_until FROM minesecure_bans WHERE username = %s AND unbanned = 0 AND (banned_until IS NULL OR banned_until > %s) ORDER BY banned_at DESC LIMIT 1",
-                    (target, int(time.time()))
+                    (target, datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
                 )
                 row = cursor.fetchone()
                 cursor.close()
