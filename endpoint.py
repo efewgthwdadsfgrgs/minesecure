@@ -4,6 +4,7 @@ import ssl
 import json
 import threading
 import time
+from datetime import datetime
 import os
 import base64
 import mysql.connector
@@ -53,6 +54,41 @@ def parse_version(version_str):
 def version_ok(plugin_version):
     v = parse_version(plugin_version)
     return parse_version(MIN_PLUGIN_VERSION) <= v <= parse_version(MAX_PLUGIN_VERSION)
+
+def parse_duration_to_datetime(duration_str):
+    """Parse duration strings like '1m', '2h', '3d', '4mo', '5y' or combined '1m 2h'.
+    Returns a datetime object or None if invalid/permanent."""
+    import re
+    from datetime import datetime, timedelta
+
+    duration_str = duration_str.strip()
+    if not duration_str:
+        return None
+
+    # Match patterns like: 1m, 2h, 3d, 4mo, 5y, or combined: 1m 2h 3d
+    pattern = r'(\d+)\s*(mo|[mhdwy])'
+    matches = re.findall(pattern, duration_str, re.IGNORECASE)
+    if not matches:
+        return None
+
+    total_seconds = 0
+    for value, unit in matches:
+        value = int(value)
+        unit = unit.lower()
+        if unit == 'm':
+            total_seconds += value * 60
+        elif unit == 'h':
+            total_seconds += value * 3600
+        elif unit == 'd':
+            total_seconds += value * 86400
+        elif unit == 'mo':
+            total_seconds += value * 2592000  # 30 days
+        elif unit == 'y':
+            total_seconds += value * 31536000  # 365 days
+        elif unit == 'w':
+            total_seconds += value * 604800
+
+    return datetime.now() + timedelta(seconds=total_seconds)
 
 PLUGIN_RELEASES_DIR = os.environ.get("PLUGIN_RELEASES_DIR", "releases")
 PLUGIN_UPDATE_BRANCHES = ["stable", "dev"]
@@ -480,6 +516,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             target = body.get("target")
             reason = body.get("reason", "No reason given")
             banner = body.get("banner", "CONSOLE")
+            duration = body.get("duration", "")  # e.g. "7d", "24h", "30m", or empty for permanent
             nonce = body.get("nonce")
             ts = body.get("ts")
 
@@ -499,7 +536,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
-            log_audit("BAN_REQUEST", server_id, {"target": target, "reason": reason, "banner": banner})
+            log_audit("BAN_REQUEST", server_id, {"target": target, "reason": reason, "banner": banner, "duration": duration})
 
             approved = True
             if not approved:
@@ -510,8 +547,19 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             ban_uuid = body.get("uuid", "")
             ban_ip = body.get("ip", "")
 
-            # Format timestamp for MySQL timestamp/datetime column
+            # Format timestamps for MySQL timestamp/datetime columns
             banned_at_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+
+            # Parse duration into banned_until datetime
+            banned_until = None
+            if duration and str(duration).strip():
+                banned_until = parse_duration_to_datetime(str(duration).strip())
+                if banned_until:
+                    banned_until_str = banned_until.strftime("%Y-%m-%d %H:%M:%S")
+                else:
+                    banned_until_str = None
+            else:
+                banned_until_str = None  # Permanent ban
 
             payload_str, signature = sign_payload({
                 "username": target,
@@ -521,7 +569,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 "banned_by": banner,
                 "banned_at": banned_at_str,
                 "unbanned": 0,
-                "banned_until": None,
+                "banned_until": banned_until_str,
                 "timestamp": time.time(),
             })
 
@@ -532,7 +580,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                     "INSERT INTO minesecure_bans (username, uuid, ip, reason, banned_by, banned_at, unbanned, banned_until) "
                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                     "ON DUPLICATE KEY UPDATE reason=VALUES(reason), banned_by=VALUES(banned_by), unbanned=VALUES(unbanned), banned_until=VALUES(banned_until)",
-                    (target, ban_uuid, ban_ip, reason, banner, banned_at_str, 0, None)
+                    (target, ban_uuid, ban_ip, reason, banner, banned_at_str, 0, banned_until_str)
                 )
                 cursor.close()
                 conn.close()
@@ -541,11 +589,16 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(500, {"error": f"Database error: {str(e)}"})
                 return
 
-            log_audit("BAN_APPROVED", server_id, {"target": target, "reason": reason})
+            log_audit("BAN_APPROVED", server_id, {"target": target, "reason": reason, "duration": duration, "banned_until": banned_until_str})
 
             self._send_json(200, {
                 "approved": True,
                 "target": target,
+                "reason": reason,
+                "banner": banner,
+                "banned_at": banned_at_str,
+                "banned_until": banned_until_str,
+                "duration": duration,
                 "payload": payload_str,
                 "signature": signature,
             })
@@ -618,19 +671,37 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 conn = get_db_connection()
                 cursor = conn.cursor()
                 cursor.execute(
-                    "SELECT id FROM minesecure_bans WHERE username = %s AND unbanned = 0 AND (banned_until IS NULL OR banned_until > %s)",
+                    "SELECT reason, banned_by, banned_at, banned_until FROM minesecure_bans WHERE username = %s AND unbanned = 0 AND (banned_until IS NULL OR banned_until > %s) ORDER BY banned_at DESC LIMIT 1",
                     (target, int(time.time()))
                 )
                 row = cursor.fetchone()
                 cursor.close()
                 conn.close()
-                is_banned = row is not None
             except Exception as e:
                 print(f"[DB] Check ban error: {e}")
                 return self._send_json(500, {"error": f"Database error: {str(e)}"})
 
-            log_audit("CHECK_RESPONSE", server_id, {"target": target, "banned": is_banned})
-            self._send_json(200, {"banned": is_banned})
+            if row is not None:
+                reason, banned_by, banned_at, banned_until = row
+                # Calculate remaining duration
+                remaining = None
+                if banned_until:
+                    remaining_dt = banned_until - datetime.now()
+                    if remaining_dt.total_seconds() > 0:
+                        remaining = str(remaining_dt).split('.')[0]
+                is_banned = True
+                self._send_json(200, {
+                    "banned": True,
+                    "reason": reason or "No reason given",
+                    "banned_by": banned_by or "Unknown",
+                    "banned_at": str(banned_at) if banned_at else None,
+                    "banned_until": str(banned_until) if banned_until else None,
+                    "remaining": remaining,
+                    "permanent": banned_until is None,
+                })
+            else:
+                log_audit("CHECK_RESPONSE", server_id, {"target": target, "banned": False})
+                self._send_json(200, {"banned": False})
             return
 
         elif path == "/v1/plugin/register":
