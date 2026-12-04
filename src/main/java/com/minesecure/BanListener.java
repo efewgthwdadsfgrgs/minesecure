@@ -1,5 +1,6 @@
 package com.minesecure;
 
+import com.minesecure.security.SecureClient;
 import net.kyori.adventure.text.Component;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -27,10 +28,10 @@ public class BanListener implements Listener {
         }
 
         if (!plugin.isAuthorized()) {
-            if (plugin.isDebug()) {
-            plugin.getLogger().info("[MineSecure DEBUG] Not authorized, skipping ban check");
-            }
-            return;
+        if (plugin.isDebug()) {
+        plugin.getLogger().info("[MineSecure DEBUG] Not authorized, skipping ban check");
+        }
+        return;
         }
 
         Player player = event.getPlayer();
@@ -39,36 +40,42 @@ public class BanListener implements Listener {
         plugin.getLogger().info("[MineSecure DEBUG] Checking ban for: " + name);
         }
 
-        new Thread(() -> {
-            try {
-                if (plugin.isDebug()) {
-                plugin.getLogger().info("[MineSecure DEBUG] [JoinThread] Calling checkBan for: " + name);
-                }
-                Boolean isBanned = plugin.getSecurity().checkBan(name);
-                if (plugin.isDebug()) {
-                plugin.getLogger().info("[MineSecure DEBUG] [JoinThread] checkBan result: " + isBanned);
-                }
-                if (isBanned != null && isBanned) {
-                    if (plugin.isDebug()) {
-                    plugin.getLogger().info("[MineSecure DEBUG] [JoinThread] Player is banned, kicking...");
-                    }
-                    event.setJoinMessage(null);
-                    BukkitSchedulerKick.kick(player, Component.text(
-                        "§cYou are banned from this server.\n" +
-                        "§7Contact server administration for appeal."
-                    ));
-                    if (plugin.isDebug()) {
-                    plugin.getLogger().info("[MineSecure DEBUG] [JoinThread] Player kicked");
-                    }
-                } else {
-                    if (plugin.isDebug()) {
-                    plugin.getLogger().info("[MineSecure DEBUG] [JoinThread] Player is not banned");
-                    }
-                }
-            } catch (Exception e) {
-                plugin.getLogger().severe("[MineSecure DEBUG] [JoinThread] Exception checking ban: " + e.getMessage());
-                e.printStackTrace();
+        try {
+            SecureClient.BanCheckResult result = plugin.getSecurity().checkBan(name);
+            if (plugin.isDebug()) {
+            plugin.getLogger().info("[MineSecure DEBUG] [JoinThread] checkBan result: " + result);
             }
-        }).start();
+            if (result != null && result.banned) {
+            if (plugin.isDebug()) {
+            plugin.getLogger().info("[MineSecure DEBUG] [JoinThread] Player is banned, kicking...");
+            }
+            event.setJoinMessage(null);
+            String kickMessage;
+            if (result.permanent) {
+            kickMessage = "§cYou are banned from this server.\n" +
+                      "§7Reason: §f" + (result.reason != null ? result.reason : "No reason given") + "\n" +
+                      "§7Banned by: §f" + (result.bannedBy != null ? result.bannedBy : "Unknown") + "\n" +
+                      "§7Duration: §fPermanent\n" +
+                      "§7Contact server administration for appeal.";
+            } else {
+            kickMessage = "§cYou are banned from this server.\n" +
+                      "§7Reason: §f" + (result.reason != null ? result.reason : "No reason given") + "\n" +
+                      "§7Banned by: §f" + (result.bannedBy != null ? result.bannedBy : "Unknown") + "\n" +
+                      "§7Time remaining: §f" + (result.remaining != null ? result.remaining : "Unknown") + "\n" +
+                      "§7Contact server administration for appeal.";
+            }
+            BukkitSchedulerKick.kick(player, Component.text(kickMessage));
+            if (plugin.isDebug()) {
+            plugin.getLogger().info("[MineSecure DEBUG] [JoinThread] Player kicked");
+            }
+            } else {
+            if (plugin.isDebug()) {
+            plugin.getLogger().info("[MineSecure DEBUG] [JoinThread] Player is not banned");
+            }
+            }
+        } catch (Exception e) {
+            plugin.getLogger().severe("[MineSecure DEBUG] [JoinThread] Exception checking ban: " + e.getMessage());
+            e.printStackTrace();
+        }
     }
 }

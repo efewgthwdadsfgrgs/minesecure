@@ -571,7 +571,7 @@ public class SecureClient {
         return ok;
     }
 
-    public Boolean checkBan(String target) throws Exception {
+    public BanCheckResult checkBan(String target) throws Exception {
         String nonce = UUID.randomUUID().toString();
         long ts = System.currentTimeMillis();
 
@@ -596,9 +596,18 @@ public class SecureClient {
         }
 
         Boolean banned = (Boolean) result.getOrDefault("banned", false);
-        plugin.getLogger().info("[MineSecure DEBUG] Ban check result: " + banned);
+        String reason = (String) result.get("reason");
+        String bannedBy = (String) result.get("banned_by");
+        String bannedAt = (String) result.get("banned_at");
+        String bannedUntil = (String) result.get("banned_until");
+        String remaining = (String) result.get("remaining");
+        Boolean permanentObj = (Boolean) result.get("permanent");
+        boolean permanent = permanentObj != null && permanentObj;
+
+        BanCheckResult bcr = new BanCheckResult(banned, reason, bannedBy, bannedAt, bannedUntil, remaining, permanent);
+        plugin.getLogger().info("[MineSecure DEBUG] Ban check result: " + bcr);
         plugin.getLogger().info("[MineSecure DEBUG] ===== CHECK BAN COMPLETE =====");
-        return banned;
+        return bcr;
     }
 
     public void shutdown() {
@@ -894,6 +903,31 @@ public class SecureClient {
             this.bannedAt = bannedAt;
             this.bannedUntil = bannedUntil;
             this.permanent = permanent;
+        }
+    }
+
+    public static class BanCheckResult {
+        public final boolean banned;
+        public final String reason;
+        public final String bannedBy;
+        public final String bannedAt;
+        public final String bannedUntil;
+        public final String remaining;
+        public final boolean permanent;
+
+        public BanCheckResult(boolean banned, String reason, String bannedBy, String bannedAt, String bannedUntil, String remaining, boolean permanent) {
+            this.banned = banned;
+            this.reason = reason;
+            this.bannedBy = bannedBy;
+            this.bannedAt = bannedAt;
+            this.bannedUntil = bannedUntil;
+            this.remaining = remaining;
+            this.permanent = permanent;
+        }
+
+        @Override
+        public String toString() {
+            return "BanCheckResult{banned=" + banned + ", reason='" + reason + "', bannedBy='" + bannedBy + "', bannedUntil='" + bannedUntil + "', remaining='" + remaining + "', permanent=" + permanent + "}";
         }
     }
 }

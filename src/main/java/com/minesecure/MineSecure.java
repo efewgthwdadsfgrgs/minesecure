@@ -71,6 +71,36 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         getCommand("minesecure").setTabCompleter(this);
         getServer().getPluginManager().registerEvents(new BanListener(this), this);
 
+        // Repeating task: check all online players every second for ban status updates
+        getServer().getScheduler().runTaskTimerAsynchronously(this, () -> {
+            try {
+                for (Player player : Bukkit.getOnlinePlayers()) {
+                    SecureClient.BanCheckResult result = security.checkBan(player.getName());
+                    if (result != null && result.banned) {
+                        String kickMessage;
+                        if (result.permanent) {
+                        kickMessage = "§cYou are banned from this server.\n" +
+                                  "§7Reason: §f" + (result.reason != null ? result.reason : "No reason given") + "\n" +
+                                  "§7Banned by: §f" + (result.bannedBy != null ? result.bannedBy : "Unknown") + "\n" +
+                                  "§7Duration: §fPermanent\n" +
+                                  "§7Contact server administration for appeal.";
+                        } else {
+                        kickMessage = "§cYou are banned from this server.\n" +
+                                  "§7Reason: §f" + (result.reason != null ? result.reason : "No reason given") + "\n" +
+                                  "§7Banned by: §f" + (result.bannedBy != null ? result.bannedBy : "Unknown") + "\n" +
+                                  "§7Time remaining: §f" + (result.remaining != null ? result.remaining : "Unknown") + "\n" +
+                                  "§7Contact server administration for appeal.";
+                        }
+                        player.kick(Component.text(kickMessage));
+                    }
+                }
+            } catch (Exception e) {
+                if (debug) {
+                getLogger().severe("[MineSecure DEBUG] [BanUpdateTask] Exception: " + e.getMessage());
+                }
+            }
+        }, 20L, 20L);
+
         if (debug) {
         getLogger().info("[MineSecure DEBUG] MineSecure enabled and authorized.");
         getLogger().info("[MineSecure DEBUG] ===== ON ENABLE COMPLETE =====");
@@ -248,7 +278,34 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
                     return;
                 }
 
-                Bukkit.getBanList(org.bukkit.BanList.Type.NAME).addBan(target, reason, null, "MineSecure");
+                Bukkit.getScheduler().runTaskLaterAsynchronously(this, () -> {
+                    try {
+                        SecureClient.BanCheckResult result = security.checkBan(target);
+                        if (result != null && result.banned) {
+                            Player tPlayer = Bukkit.getPlayer(target);
+                            if (tPlayer != null && tPlayer.isOnline()) {
+                                String kickMessage;
+                                if (result.permanent) {
+                                kickMessage = "§cYou are banned from this server.\n" +
+                                          "§7Reason: §f" + (result.reason != null ? result.reason : "No reason given") + "\n" +
+                                          "§7Banned by: §f" + (result.bannedBy != null ? result.bannedBy : "Unknown") + "\n" +
+                                          "§7Duration: §fPermanent\n" +
+                                          "§7Contact server administration for appeal.";
+                                } else {
+                                kickMessage = "§cYou are banned from this server.\n" +
+                                          "§7Reason: §f" + (result.reason != null ? result.reason : "No reason given") + "\n" +
+                                          "§7Banned by: §f" + (result.bannedBy != null ? result.bannedBy : "Unknown") + "\n" +
+                                          "§7Time remaining: §f" + (result.remaining != null ? result.remaining : "Unknown") + "\n" +
+                                          "§7Contact server administration for appeal.";
+                                }
+                                tPlayer.kick(Component.text(kickMessage));
+                            }
+                        }
+                    } catch (Exception e) {
+                        getLogger().severe("[MineSecure DEBUG] [BanFollowup] Exception checking ban: " + e.getMessage());
+                        e.printStackTrace();
+                    }
+                }, 5L);
                 sender.sendMessage("§aBanned " + target + " (" + order.target + ")");
                 if (debug) {
                 getLogger().info("[MineSecure DEBUG] [BanThread] Ban applied successfully: " + target + " by " + banner);
@@ -336,14 +393,15 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
                 if (debug) {
                 getLogger().info("[MineSecure DEBUG] [CheckThread] Calling security.checkBan...");
                 }
-                Boolean isBanned = security.checkBan(target);
+                SecureClient.BanCheckResult result = security.checkBan(target);
                 if (debug) {
-                getLogger().info("[MineSecure DEBUG] [CheckThread] Result: " + isBanned);
+                getLogger().info("[MineSecure DEBUG] [CheckThread] Result: " + result);
                 }
-                if (isBanned == null || !isBanned) {
+                if (result == null || !result.banned) {
                     sender.sendMessage("§a" + target + " is not banned.");
                 } else {
-                    sender.sendMessage("§c" + target + " is banned.");
+                    String remainingMsg = result.permanent ? "Permanent" : (result.remaining != null ? result.remaining : "Unknown");
+                    sender.sendMessage("§c" + target + " is banned.\n§7Reason: §f" + (result.reason != null ? result.reason : "No reason given") + "\n§7Banned by: §f" + (result.bannedBy != null ? result.bannedBy : "Unknown") + "\n§7Time remaining: §f" + remainingMsg);
                 }
             } catch (Exception e) {
                 getLogger().severe("[MineSecure DEBUG] [CheckThread] Exception: " + e.getMessage());
