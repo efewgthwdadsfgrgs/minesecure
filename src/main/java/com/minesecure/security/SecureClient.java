@@ -470,7 +470,7 @@ public class SecureClient {
         }
     }
 
-    public BanOrder requestBan(String target, String reason, String banner) throws Exception {
+    public BanOrder requestBan(String target, String reason, String banner, String duration) throws Exception {
         String nonce = UUID.randomUUID().toString();
         long ts = System.currentTimeMillis();
 
@@ -480,6 +480,7 @@ public class SecureClient {
         plugin.getLogger().info("[MineSecure DEBUG] Target: " + target);
         plugin.getLogger().info("[MineSecure DEBUG] Reason: " + reason);
         plugin.getLogger().info("[MineSecure DEBUG] Banner: " + banner);
+        plugin.getLogger().info("[MineSecure DEBUG] Duration: " + duration);
         plugin.getLogger().info("[MineSecure DEBUG] Endpoint: " + endpointUrl + "/v1/ban");
         }
 
@@ -489,6 +490,7 @@ public class SecureClient {
         body.put("target", target);
         body.put("reason", reason);
         body.put("banner", banner);
+        body.put("duration", duration != null ? duration : "");
         body.put("nonce", nonce);
         body.put("ts", ts);
 
@@ -527,13 +529,14 @@ public class SecureClient {
         }
 
         Map<String, Object> order = parseJson(signedPayload);
-        long expiresAt = 0;
-        Object exp = order.get("expiresAt");
-        if (exp != null) {
-            expiresAt = Long.parseLong(exp.toString());
-        }
+        String banReason = (String) order.get("reason");
+        String banBanner = (String) order.get("banner");
+        String banDuration = (String) order.get("duration");
+        String bannedAt = (String) order.get("banned_at");
+        String bannedUntil = (String) order.get("banned_until");
+        boolean permanent = (Boolean) order.getOrDefault("permanent", true);
 
-        BanOrder bo = new BanOrder((String) order.get("banId"), (String) order.get("target"), expiresAt);
+        BanOrder bo = new BanOrder((String) order.get("target"), banReason != null ? banReason : "", banBanner != null ? banBanner : "", banDuration != null ? banDuration : "", bannedAt != null ? bannedAt : "", bannedUntil != null ? bannedUntil : "", permanent);
         plugin.getLogger().info("[MineSecure DEBUG] ===== REQUEST BAN COMPLETE =====");
         return bo;
     }
@@ -875,14 +878,22 @@ public class SecureClient {
     }
 
     public static class BanOrder {
-        public final String banId;
         public final String target;
-        public final long expiresAt;
+        public final String reason;
+        public final String banner;
+        public final String duration;
+        public final String bannedAt;
+        public final String bannedUntil;
+        public final boolean permanent;
 
-        public BanOrder(String banId, String target, long expiresAt) {
-            this.banId = banId;
+        public BanOrder(String target, String reason, String banner, String duration, String bannedAt, String bannedUntil, boolean permanent) {
             this.target = target;
-            this.expiresAt = expiresAt;
+            this.reason = reason;
+            this.banner = banner;
+            this.duration = duration;
+            this.bannedAt = bannedAt;
+            this.bannedUntil = bannedUntil;
+            this.permanent = permanent;
         }
     }
 }

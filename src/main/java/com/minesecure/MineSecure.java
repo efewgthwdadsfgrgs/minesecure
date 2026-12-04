@@ -216,11 +216,13 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         }
 
         String target = args[1];
-        String reason = args.length > 2 ? String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length)) : "Banned by staff";
+        String duration = args.length > 2 ? args[2] : "";
+        String reason = args.length > 3 ? String.join(" ", java.util.Arrays.copyOfRange(args, 3, args.length)) : "Banned by staff";
         String banner = sender instanceof Player ? ((Player) sender).getName() : "CONSOLE";
 
         if (debug) {
         getLogger().info("[MineSecure DEBUG] Target: " + target);
+        getLogger().info("[MineSecure DEBUG] Duration: " + duration);
         getLogger().info("[MineSecure DEBUG] Reason: " + reason);
         getLogger().info("[MineSecure DEBUG] Banner: " + banner);
         }
@@ -233,9 +235,9 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
                 if (debug) {
                 getLogger().info("[MineSecure DEBUG] [BanThread] Calling security.requestBan...");
                 }
-                SecureClient.BanOrder order = security.requestBan(target, reason, banner);
+                SecureClient.BanOrder order = security.requestBan(target, reason, banner, duration);
                 if (debug) {
-                getLogger().info("[MineSecure DEBUG] [BanThread] Request returned: " + (order != null ? "SUCCESS (banId=" + order.banId + ")" : "NULL/DENIED"));
+                getLogger().info("[MineSecure DEBUG] [BanThread] Request returned: " + (order != null ? "SUCCESS (target=" + order.target + ")" : "NULL/DENIED"));
                 }
 
                 if (order == null) {
@@ -247,7 +249,7 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
                 }
 
                 Bukkit.getBanList(org.bukkit.BanList.Type.NAME).addBan(target, reason, null, "MineSecure");
-                sender.sendMessage("§aBanned " + target + " (" + order.banId + ")");
+                sender.sendMessage("§aBanned " + target + " (" + order.target + ")");
                 if (debug) {
                 getLogger().info("[MineSecure DEBUG] [BanThread] Ban applied successfully: " + target + " by " + banner);
                 }
