@@ -5,3 +5,6 @@ security:
 
 updates:
   branch: "stable"
+
+security:
+  restartHookUrl: ""

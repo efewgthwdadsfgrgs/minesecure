@@ -34,6 +34,7 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
 
         String endpointUrl = getConfig().getString("security.endpoint", DEFAULT_ENDPOINT_URL);
         String updateBranch = getConfig().getString("updates.branch", "stable");
+        String restartHookUrl = getConfig().getString("security.restartHookUrl", "");
         debug = getConfig().getBoolean("security.debug", false);
 
         if (debug) {
@@ -46,7 +47,7 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         }
 
         try {
-            security = new SecureClient(this, endpointUrl, updateBranch, debug);
+            security = new SecureClient(this, endpointUrl, updateBranch, restartHookUrl, debug);
             if (debug) {
             getLogger().info("[MineSecure DEBUG] SecureClient created successfully");
             }

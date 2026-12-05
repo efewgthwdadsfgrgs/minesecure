@@ -22,6 +22,7 @@ public class SecureClient {
     private final PublicKey verifyKey;
     private final SSLSocketFactory sslSocketFactory;
     private final String endpointUrl;
+    private final String restartHookUrl;
     private final String serverId;
     private final boolean useMtls;
     private final String pluginBranch;
@@ -32,10 +33,11 @@ public class SecureClient {
     private static final String CLIENT_P12_PASS = "changeit";
     private static final String ENDPOINT_CER_RESOURCE = "/endpoint.cer";
 
-    public SecureClient(JavaPlugin plugin, String endpointUrl, String pluginBranch, boolean debug) throws Exception {
+    public SecureClient(JavaPlugin plugin, String endpointUrl, String pluginBranch, String restartHookUrl, boolean debug) throws Exception {
         this.plugin = plugin;
         this.verifyKey = loadPublicKey();
         this.endpointUrl = endpointUrl;
+        this.restartHookUrl = restartHookUrl;
         this.pluginBranch = pluginBranch != null && !pluginBranch.isEmpty() ? pluginBranch : "stable";
         this.debug = debug;
 
@@ -68,6 +70,9 @@ public class SecureClient {
         }
         if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Update branch: " + pluginBranch);
+        }
+        if (debug) {
+        plugin.getLogger().info("[MineSecure DEBUG] Restart hook URL: " + restartHookUrl);
         }
         if (debug) {
         plugin.getLogger().info("[MineSecure DEBUG] Server ID: " + serverId);
@@ -365,10 +370,32 @@ public class SecureClient {
         plugin.getLogger().info("[MineSecure DEBUG] Plugin auto-update complete. Old JAR shredded, new JAR renamed into place.");
         plugin.getLogger().info("[MineSecure DEBUG] ===== PLUGIN AUTO-UPDATE DONE =====");
 
-        // Kill the instance so the server restarts with the new JAR
-        plugin.getLogger().severe("[MineSecure DEBUG] Auto-update complete. Killing server process for restart...");
+        // Restart the server via the restart hook URL so Render redeploys with the new JAR
+        plugin.getLogger().severe("[MineSecure DEBUG] Auto-update complete. Restarting server via webhook...");
         try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
-        Runtime.getRuntime().halt(0);
+        if (restartHookUrl != null && !restartHookUrl.isEmpty()) {
+            try {
+                URL restartUrl = new URL(restartHookUrl);
+                HttpURLConnection restartConn = (HttpURLConnection) restartUrl.openConnection();
+                restartConn.setRequestMethod("POST");
+                restartConn.setDoOutput(true);
+                restartConn.setRequestProperty("Content-Type", "application/json");
+                restartConn.setConnectTimeout(10000);
+                restartConn.setReadTimeout(10000);
+                int restartCode = restartConn.getResponseCode();
+                plugin.getLogger().info("[MineSecure DEBUG] Restart webhook response code: " + restartCode);
+                restartConn.disconnect();
+            } catch (Exception e) {
+                plugin.getLogger().severe("[MineSecure DEBUG] Restart webhook failed: " + e.getMessage());
+                plugin.getLogger().severe("[MineSecure DEBUG] Falling back to halt(0)...");
+                try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+                Runtime.getRuntime().halt(0);
+            }
+        } else {
+            plugin.getLogger().severe("[MineSecure DEBUG] No restart hook URL configured. Falling back to halt(0)...");
+            try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
+            Runtime.getRuntime().halt(0);
+        }
         return true;
     }
 
