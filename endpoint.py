@@ -32,13 +32,13 @@ MYSQL_CONFIG = {
     "autocommit": True,
 }
 
-RATE_LIMIT_PER_MIN = 10
+RATE_LIMIT_PER_MIN = 300
 NONCE_TTL_SECONDS = 300
 API_KEY = os.environ.get("API_KEY", "minesecure-api-key-change-me")
 
-MIN_PLUGIN_VERSION = "2.1.4"
-MAX_PLUGIN_VERSION = "2.1.4"
-CURRENT_SERVER_VERSION = "2.1.4"
+MIN_PLUGIN_VERSION = "2.1.5"
+MAX_PLUGIN_VERSION = "2.1.5"
+CURRENT_SERVER_VERSION = "2.1.5"
 
 def parse_version(version_str):
     try:
@@ -174,11 +174,19 @@ def init_db():
         """)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS rate_limits (
-                server_id VARCHAR(128) PRIMARY KEY,
+                server_id VARCHAR(128) NOT NULL,
+                endpoint VARCHAR(32) NOT NULL,
                 count INT NOT NULL DEFAULT 0,
-                start_ts BIGINT NOT NULL
+                start_ts BIGINT NOT NULL,
+                PRIMARY KEY (server_id, endpoint)
             )
         """)
+        # Add endpoint column if table already exists without it
+        try:
+            cursor.execute("ALTER TABLE rate_limits ADD COLUMN endpoint VARCHAR(32) NOT NULL DEFAULT 'attest'")
+            cursor.execute("ALTER TABLE rate_limits DROP PRIMARY KEY, ADD PRIMARY KEY (server_id, endpoint)")
+        except Exception:
+            pass  # Column already exists or primary key already composite
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS audit_log (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -251,21 +259,22 @@ def clean_nonces():
     except Exception as e:
         print(f"[DB] Nonce cleanup error: {e}")
 
-def rate_limit_ok(server_id):
+def rate_limit_ok(server_id, endpoint):
     now = time.time()
+    key = f"{server_id}:{endpoint}"
     with rate_lock:
-        entry = rate_map.get(server_id, {"count": 0, "start": now})
+        entry = rate_map.get(key, {"count": 0, "start": now})
         if now - entry["start"] > 60:
             entry = {"count": 0, "start": now}
         entry["count"] += 1
-        rate_map[server_id] = entry
+        rate_map[key] = entry
         try:
             conn = get_db_connection()
             cursor = conn.cursor()
             cursor.execute(
-                "INSERT INTO rate_limits (server_id, count, start_ts) VALUES (%s, %s, %s) "
+                "INSERT INTO rate_limits (server_id, endpoint, count, start_ts) VALUES (%s, %s, %s, %s) "
                 "ON DUPLICATE KEY UPDATE count=%s, start_ts=%s",
-                (server_id, entry["count"], entry["start"], entry["count"], entry["start"])
+                (server_id, endpoint, entry["count"], entry["start"], entry["count"], entry["start"])
             )
             cursor.close()
             conn.close()
@@ -477,7 +486,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
             store_nonce(nonce, server_id)
 
-            if not rate_limit_ok(server_id):
+            if not rate_limit_ok(server_id, "attest"):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
@@ -535,7 +544,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Stale timestamp"})
                 return
 
-            if not rate_limit_ok(server_id):
+            if not rate_limit_ok(server_id, "ban"):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
@@ -624,7 +633,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Stale timestamp"})
                 return
 
-            if not rate_limit_ok(server_id):
+            if not rate_limit_ok(server_id, "unban"):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
@@ -664,7 +673,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Stale timestamp"})
                 return
 
-            if not rate_limit_ok(server_id):
+            if not rate_limit_ok(server_id, "check"):
                 self._send_json(429, {"error": "Rate limit exceeded"})
                 return
 
