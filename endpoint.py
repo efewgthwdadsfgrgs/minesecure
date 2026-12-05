@@ -36,9 +36,9 @@ RATE_LIMIT_PER_MIN = 10
 NONCE_TTL_SECONDS = 300
 API_KEY = os.environ.get("API_KEY", "minesecure-api-key-change-me")
 
-MIN_PLUGIN_VERSION = "2.1.3"
-MAX_PLUGIN_VERSION = "2.1.3"
-CURRENT_SERVER_VERSION = "2.1.3"
+MIN_PLUGIN_VERSION = "2.1.4"
+MAX_PLUGIN_VERSION = "2.1.4"
+CURRENT_SERVER_VERSION = "2.1.4"
 
 def parse_version(version_str):
     try:
@@ -365,11 +365,14 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
 
     def _send_json(self, code, data):
         body = json.dumps(data).encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # Client disconnected before response could be sent
 
     def _get_client_cert_info(self):
         try:
