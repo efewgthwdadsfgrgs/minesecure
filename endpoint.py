@@ -36,9 +36,9 @@ RATE_LIMIT_PER_MIN = 300
 NONCE_TTL_SECONDS = 300
 API_KEY = os.environ.get("API_KEY", "minesecure-api-key-change-me")
 
-MIN_PLUGIN_VERSION = "2.1.10"
-MAX_PLUGIN_VERSION = "2.1.10"
-CURRENT_SERVER_VERSION = "2.1.10"
+MIN_PLUGIN_VERSION = "2.2.0"
+MAX_PLUGIN_VERSION = "2.2.0"
+CURRENT_SERVER_VERSION = "2.2.0"
 
 def parse_version(version_str):
     try:
@@ -161,75 +161,81 @@ def get_db_connection():
     )
 
 def init_db():
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    try:
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS nonces (
-                nonce VARCHAR(64) PRIMARY KEY,
-                server_id VARCHAR(128) NOT NULL,
-                ts BIGINT NOT NULL,
-                used TINYINT(1) NOT NULL DEFAULT 0
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS rate_limits (
-                server_id VARCHAR(128) NOT NULL,
-                endpoint VARCHAR(32) NOT NULL,
-                count INT NOT NULL DEFAULT 0,
-                start_ts BIGINT NOT NULL,
-                PRIMARY KEY (server_id, endpoint)
-            )
-        """)
-        # Add endpoint column if table already exists without it
+    while True:
         try:
-            cursor.execute("ALTER TABLE rate_limits ADD COLUMN endpoint VARCHAR(32) NOT NULL DEFAULT 'attest'")
-            cursor.execute("ALTER TABLE rate_limits DROP PRIMARY KEY, ADD PRIMARY KEY (server_id, endpoint)")
-        except Exception:
-            pass  # Column already exists or primary key already composite
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS audit_log (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                timestamp BIGINT NOT NULL,
-                action VARCHAR(64) NOT NULL,
-                server_id VARCHAR(128) NOT NULL,
-                details JSON,
-                INDEX idx_timestamp (timestamp),
-                INDEX idx_server (server_id),
-                INDEX idx_action (action)
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS bans (
-                ban_id VARCHAR(64) PRIMARY KEY,
-                server_id VARCHAR(128) NOT NULL,
-                target VARCHAR(64) NOT NULL,
-                reason TEXT,
-                banner VARCHAR(64),
-                expires_at BIGINT NOT NULL,
-                created_at BIGINT NOT NULL,
-                INDEX idx_target (target),
-                INDEX idx_server (server_id)
-            )
-        """)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS plugin_releases (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                version VARCHAR(32) NOT NULL,
-                branch VARCHAR(32) NOT NULL,
-                filename VARCHAR(255) NOT NULL,
-                file_path VARCHAR(512) NOT NULL,
-                upload_ts BIGINT NOT NULL,
-                is_latest TINYINT(1) NOT NULL DEFAULT 0,
-                UNIQUE KEY uk_version_branch (version, branch),
-                INDEX idx_branch (branch),
-                INDEX idx_latest (is_latest)
-            )
-        """)
-        print("Database tables initialized.")
-    finally:
-        cursor.close()
-        conn.close()
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            try:
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS nonces (
+                        nonce VARCHAR(64) PRIMARY KEY,
+                        server_id VARCHAR(128) NOT NULL,
+                        ts BIGINT NOT NULL,
+                        used TINYINT(1) NOT NULL DEFAULT 0
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS rate_limits (
+                        server_id VARCHAR(128) NOT NULL,
+                        endpoint VARCHAR(32) NOT NULL,
+                        count INT NOT NULL DEFAULT 0,
+                        start_ts BIGINT NOT NULL,
+                        PRIMARY KEY (server_id, endpoint)
+                    )
+                """)
+                # Add endpoint column if table already exists without it
+                try:
+                    cursor.execute("ALTER TABLE rate_limits ADD COLUMN endpoint VARCHAR(32) NOT NULL DEFAULT 'attest'")
+                    cursor.execute("ALTER TABLE rate_limits DROP PRIMARY KEY, ADD PRIMARY KEY (server_id, endpoint)")
+                except Exception:
+                    pass  # Column already exists or primary key already composite
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS audit_log (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        timestamp BIGINT NOT NULL,
+                        action VARCHAR(64) NOT NULL,
+                        server_id VARCHAR(128) NOT NULL,
+                        details JSON,
+                        INDEX idx_timestamp (timestamp),
+                        INDEX idx_server (server_id),
+                        INDEX idx_action (action)
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS bans (
+                        ban_id VARCHAR(64) PRIMARY KEY,
+                        server_id VARCHAR(128) NOT NULL,
+                        target VARCHAR(64) NOT NULL,
+                        reason TEXT,
+                        banner VARCHAR(64),
+                        expires_at BIGINT NOT NULL,
+                        created_at BIGINT NOT NULL,
+                        INDEX idx_target (target),
+                        INDEX idx_server (server_id)
+                    )
+                """)
+                cursor.execute("""
+                    CREATE TABLE IF NOT EXISTS plugin_releases (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        version VARCHAR(32) NOT NULL,
+                        branch VARCHAR(32) NOT NULL,
+                        filename VARCHAR(255) NOT NULL,
+                        file_path VARCHAR(512) NOT NULL,
+                        upload_ts BIGINT NOT NULL,
+                        is_latest TINYINT(1) NOT NULL DEFAULT 0,
+                        UNIQUE KEY uk_version_branch (version, branch),
+                        INDEX idx_branch (branch),
+                        INDEX idx_latest (is_latest)
+                    )
+                """)
+                print("Database tables initialized.")
+                return True
+            finally:
+                cursor.close()
+                conn.close()
+        except Exception as e:
+            print(f"[DB] MySQL not available yet, retrying in 10s: {e}")
+            time.sleep(10)
 
 with open(SIGNING_KEY_FILE, "rb") as f:
     signing_key = serialization.load_pem_private_key(f.read(), password=None)
@@ -803,7 +809,7 @@ class MineSecureHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(404, {"error": "Not found"})
 
 if __name__ == "__main__":
-    init_db()
+    init_db()  # blocks until MySQL connects and tables are ready
 
     def cleanup_loop():
         while True:

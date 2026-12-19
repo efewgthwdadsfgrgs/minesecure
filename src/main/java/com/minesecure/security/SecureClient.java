@@ -25,6 +25,7 @@ public class SecureClient {
     private final String serverId;
     private final boolean useMtls;
     private final String pluginBranch;
+    private final String restartHookUrl;
     private final boolean debug;
 
     private static final String PUBLIC_KEY_B64 = "MCowBQYDK2VwAyEAl8cVBHSTYbG2ZCZoXel9ZBmF2mzWX8jkuzTcgCSEa/Q=";
@@ -32,11 +33,12 @@ public class SecureClient {
     private static final String CLIENT_P12_PASS = "changeit";
     private static final String ENDPOINT_CER_RESOURCE = "/endpoint.cer";
 
-    public SecureClient(JavaPlugin plugin, String endpointUrl, String pluginBranch, boolean debug) throws Exception {
+    public SecureClient(JavaPlugin plugin, String endpointUrl, String pluginBranch, String restartHookUrl, boolean debug) throws Exception {
         this.plugin = plugin;
         this.verifyKey = loadPublicKey();
         this.endpointUrl = endpointUrl;
         this.pluginBranch = pluginBranch != null && !pluginBranch.isEmpty() ? pluginBranch : "stable";
+        this.restartHookUrl = restartHookUrl != null ? restartHookUrl : "";
         this.debug = debug;
 
         boolean isHttps = endpointUrl.toLowerCase().startsWith("https://");

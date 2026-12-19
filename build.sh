@@ -14,6 +14,7 @@ BRANCH="${BUILD_BRANCH:-stable}"
 
 BUMP_TYPE="patch"
 SET_VERSION=""
+SET_SHA256=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --major) BUMP_TYPE="major" ;;
@@ -23,6 +24,8 @@ while [ $# -gt 0 ]; do
         --branch) shift; BRANCH="${1:-stable}" ;;
         --set=*) SET_VERSION="${1#--set=}" ;;
         --set) shift; SET_VERSION="${1:-}" ;;
+        --sha256=*) SET_SHA256="${1#--sha256=}" ;;
+        --sha256) shift; SET_SHA256="${1:-}" ;;
         *) echo "Unknown arg: $1" >&2; exit 1 ;;
     esac
     shift
@@ -98,10 +101,19 @@ if [ ! -f "$MANIFEST" ]; then
     echo '{"stable":{"latest":"2.0.1","releases":{}},"dev":{"latest":"2.0.1","releases":{}}}' > "$MANIFEST"
 fi
 
-python3 - "$MANIFEST" "$BRANCH" "$NEW_VERSION" "$JAR_FILENAME" <<'PYEOF'
-import json, sys, os
+python3 - "$MANIFEST" "$BRANCH" "$NEW_VERSION" "$JAR_FILENAME" "$RELEASE_PATH" <<'PYEOF'
+import json, sys, os, hashlib
 
-manifest_path, branch, version, filename = sys.argv[1:5]
+manifest_path, branch, version, filename, release_path = sys.argv[1:6]
+
+# Compute sha256 of the built jar
+sha256 = ""
+if os.path.exists(release_path):
+    h = hashlib.sha256()
+    with open(release_path, "rb") as f:
+        for chunk in iter(lambda: f.read(8192), b""):
+            h.update(chunk)
+    sha256 = h.hexdigest()
 
 with open(manifest_path, "r") as f:
     manifest = json.load(f)
@@ -113,6 +125,7 @@ releases = manifest[branch].setdefault("releases", {})
 releases[version] = {
     "url": f"/v1/plugin/download?version={version}&branch={branch}",
     "filename": filename,
+    "sha256": sha256
 }
 
 def parse_v(v):
@@ -128,7 +141,7 @@ if parse_v(version) >= parse_v(current_latest):
 with open(manifest_path, "w") as f:
     json.dump(manifest, f, indent=2)
 
-print(f"Manifest updated: {branch}/{version} -> {filename}")
+print(f"Manifest updated: {branch}/{version} -> {filename} (sha256={sha256})")
 PYEOF
 
 echo ""

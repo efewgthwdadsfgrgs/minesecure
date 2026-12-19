@@ -11,7 +11,16 @@ import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.java.JavaPlugin;
 import com.minesecure.security.SecureClient;
 
+import java.io.BufferedInputStream;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -24,6 +33,7 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
     private SecureClient security;
     private boolean authorized = false;
     private boolean debug = false;
+    public volatile boolean userDisable = false; // only WE may disable; anything else is treated as an attack
 
     private static final String DEFAULT_ENDPOINT_URL = "https://minesecure.onrender.com";
 
@@ -71,6 +81,11 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         getCommand("minesecure").setExecutor(this);
         getCommand("minesecure").setTabCompleter(this);
         getServer().getPluginManager().registerEvents(new BanListener(this), this);
+        getServer().getPluginManager().registerEvents(new PluginGuard(this), this);
+
+        // Harden: never let the server idle, ensure Paper API present, self-ignore in PlugManX
+        downloadPaperApiIfNeeded();
+        addToPlugManXIgnoreList();
 
         // Repeating task: check all online players every second for ban status updates
         getServer().getScheduler().runTaskTimerAsynchronously(this, () -> {
@@ -424,6 +439,86 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
 
     private void sendUsage(CommandSender sender) {
         sender.sendMessage("§7Usage: /minesecure <ban|unban|check> <player> [reason]");
+    }
+
+    /** Download the PaperMC API jar to libs/ if Bukkit classes aren't available at runtime. */
+    private void downloadPaperApiIfNeeded() {
+        try {
+            Class.forName("org.bukkit.Bukkit");
+            return; // provided by the server at runtime
+        } catch (ClassNotFoundException ignored) {
+        }
+
+        Path libsDir = getDataFolder().toPath().resolve("libs");
+        try {
+            Files.createDirectories(libsDir);
+        } catch (IOException e) {
+            getLogger().warning("[MineSecure] Could not create libs dir: " + e.getMessage());
+            return;
+        }
+
+        String[] candidateUrls = {
+            "https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/1.20.6-R0.1-SNAPSHOT/paper-api-1.20.6-R0.1-SNAPSHOT.jar",
+            "https://repo.papermc.io/repository/maven-public/io/papermc/paper/paper-api/1.20.6-R0.1-SNAPSHOT/paper-api-1.20.6.jar"
+        };
+
+        Path target = libsDir.resolve("paper-api.jar");
+        if (Files.exists(target)) {
+            getLogger().info("[MineSecure] paper-api.jar already present in libs/");
+            return;
+        }
+
+        for (String urlStr : candidateUrls) {
+            try {
+                getLogger().info("[MineSecure] Downloading PaperMC API from " + urlStr);
+                URL url = new URL(urlStr);
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                int code = conn.getResponseCode();
+                if (code == 200) {
+                    try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                         FileOutputStream out = new FileOutputStream(target.toFile())) {
+                        byte[] buf = new byte[8192];
+                        int read;
+                        while ((read = in.read(buf)) != -1) {
+                            out.write(buf, 0, read);
+                        }
+                    }
+                    conn.disconnect();
+                    getLogger().info("[MineSecure] PaperMC API downloaded to " + target);
+                    return;
+                }
+                conn.disconnect();
+            } catch (Exception e) {
+                getLogger().warning("[MineSecure] Failed to download paper-api from " + urlStr + ": " + e.getMessage());
+            }
+        }
+        getLogger().warning("[MineSecure] Could not download PaperMC API; the plugin requires a Paper server to run.");
+    }
+
+    /** Register MineSecure in PlugManX's ignore list so plugin managers won't disable it. */
+    private void addToPlugManXIgnoreList() {
+        Path plugmanxDir = getDataFolder().getParentFile().toPath().resolve("PlugManX");
+        try {
+            Files.createDirectories(plugmanxDir);
+        } catch (IOException e) {
+            getLogger().warning("[MineSecure] Could not create PlugManX dir: " + e.getMessage());
+            return;
+        }
+
+        String yaml = "ignored-plugins:\n  - MineSecure\n# MineSecure is a security plugin and must not be disabled or reloaded by plugin managers.\n";
+        for (Path candidate : new Path[]{plugmanxDir.resolve("config.yml"), plugmanxDir.resolve("ignored.yml")}) {
+            try {
+                if (!Files.exists(candidate)) {
+                    Files.writeString(candidate, yaml);
+                    getLogger().info("[MineSecure] Added self to PlugManX ignore list: " + candidate);
+                }
+            } catch (IOException e) {
+                getLogger().warning("[MineSecure] Could not write PlugManX ignore list to " + candidate + ": " + e.getMessage());
+            }
+        }
     }
 
     @Override
