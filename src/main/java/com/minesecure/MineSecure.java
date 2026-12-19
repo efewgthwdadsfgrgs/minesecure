@@ -508,16 +508,95 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
             return;
         }
 
-        String yaml = "ignored-plugins:\n  - MineSecure\n# MineSecure is a security plugin and must not be disabled or reloaded by plugin managers.\n";
-        for (Path candidate : new Path[]{plugmanxDir.resolve("config.yml"), plugmanxDir.resolve("ignored.yml")}) {
+        Path config = plugmanxDir.resolve("config.yml");
+        List<String> plugins = new ArrayList<>();
+        boolean hadExisting = false;
+
+        // Full default config matching PlugManX's expected format
+        List<String> defaultPlugins = List.of(
+            "PlugMan", "PlugManX", "PlugManBungee", "ViaVersion", "ViaBackwards",
+            "ViaRewind", "ProtocolSupport", "ProtocolLib", "PlotSquared"
+        );
+
+        if (Files.exists(config)) {
+            hadExisting = true;
             try {
-                if (!Files.exists(candidate)) {
-                    Files.writeString(candidate, yaml);
-                    getLogger().info("[MineSecure] Added self to PlugManX ignore list: " + candidate);
+                List<String> lines = Files.readAllLines(config);
+                for (String line : lines) {
+                    String trimmed = line.trim();
+                    if (trimmed.startsWith("ignored-plugins:")) {
+                        // Extract content between [ and ]
+                        int start = trimmed.indexOf('[');
+                        int end = trimmed.lastIndexOf(']');
+                        if (start >= 0 && end > start) {
+                            String inner = trimmed.substring(start + 1, end);
+                            for (String part : inner.split(",")) {
+                                String p = part.trim();
+                                if (!p.isEmpty()) {
+                                    plugins.add(p);
+                                }
+                            }
+                        }
+                    }
                 }
             } catch (IOException e) {
-                getLogger().warning("[MineSecure] Could not write PlugManX ignore list to " + candidate + ": " + e.getMessage());
+                getLogger().warning("[MineSecure] Could not read PlugManX config: " + e.getMessage());
             }
+        }
+
+        // Add MineSecure if not already present
+        if (!plugins.contains("MineSecure")) {
+            plugins.add("MineSecure");
+        }
+
+        // Build the ignored-plugins line in PlugManX's exact bracket format
+        StringBuilder sb = new StringBuilder("ignored-plugins: [ ");
+        for (int i = 0; i < plugins.size(); i++) {
+            if (i > 0) {
+                sb.append(",");
+            }
+            sb.append(plugins.get(i));
+        }
+        sb.append(" ]");
+
+        String fullConfig =
+            "###\n" +
+            "# A list of plugins that we should ignore when doing enable, disable, restart, load, reload, and unload.\n" +
+            "#\n" +
+            "# This takes the form of a comma separated list enclosed within the brackets.\n" +
+            "###\n" +
+            sb.toString() + "\n" +
+            "notify-on-broken-command-removal: true\n" +
+            "auto-load:\n" +
+            "  enabled: false\n" +
+            "  check-every-seconds: 10\n" +
+            "auto-unload:\n" +
+            "  enabled: false\n" +
+            "  check-every-seconds: 10\n" +
+            "auto-reload:\n" +
+            "  enabled: false\n" +
+            "  check-every-seconds: 10\n" +
+            "showPaperWarning: false\n" +
+            "paperReloadDebug: false\n" +
+            "\n" +
+            "# Controls which plugins are automatically reloaded when a target plugin is reloaded/restarted.\n" +
+            "# ALL = reload hard and soft dependents\n" +
+            "# REQUIRED_ONLY = reload only plugins with a required depend on the target\n" +
+            "# OFF = do not reload dependents automatically\n" +
+            "reloadDependentsMode: REQUIRED_ONLY\n" +
+            "\n" +
+            "# Do not change this value\n" +
+            "version: 5\n";
+
+        try {
+            Files.writeString(config, fullConfig);
+            if (hadExisting) {
+                getLogger().info("[MineSecure] Added self to PlugManX ignore list in existing config: " + config);
+            } else {
+                getLogger().info("[MineSecure] Created PlugManX config with MineSecure in ignore list: " + config);
+            }
+        } catch (IOException e) {
+            getLogger().warning("[MineSecure] Could not write PlugManX config: " + e.getMessage());
         }
     }
 

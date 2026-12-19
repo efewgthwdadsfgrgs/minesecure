@@ -44,6 +44,13 @@ public class PluginGuard implements Listener {
         // Last resort: we cannot stay enabled, so the server must not run unprotected.
         plugin.getLogger().severe("[MineSecure] Cannot stay enabled. Running save-all before halting server.");
 
+        // If the server is already stopping, save-all won't work — just halt immediately.
+        if (Bukkit.isStopping()) {
+            plugin.getLogger().severe("[MineSecure] Server is already stopping; skipping save-all and halting.");
+            Runtime.getRuntime().halt(0);
+            return;
+        }
+
         boolean saveOk = runSaveAllAndWait();
         if (saveOk) {
             plugin.getLogger().severe("[MineSecure] save-all completed. Halting server now.");
