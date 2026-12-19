@@ -42,10 +42,13 @@ public class MineSecure extends JavaPlugin implements CommandExecutor, TabComple
         instance = this;
         saveDefaultConfig();
 
-        String endpointUrl = getConfig().getString("security.endpoint", DEFAULT_ENDPOINT_URL);
-        String updateBranch = getConfig().getString("updates.branch", "stable");
-        String restartHookUrl = getConfig().getString("security.restartHookUrl", "");
-        debug = getConfig().getBoolean("security.debug", false);
+        // Config check and modification engine — repairs missing/wrong keys before anything else uses them
+        new ConfigEngine(this).checkAndFix();
+
+        String endpointUrl = ConfigEngine.getString(this, "security.endpoint");
+        String updateBranch = ConfigEngine.getString(this, "updates.branch");
+        String restartHookUrl = ConfigEngine.getString(this, "security.restartHookUrl");
+        debug = ConfigEngine.getBoolean(this, "security.debug");
 
         if (debug) {
         getLogger().info("[MineSecure DEBUG] ===== ON ENABLE START =====");
