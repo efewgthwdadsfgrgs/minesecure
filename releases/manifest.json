@@ -1,6 +1,6 @@
 {
   "stable": {
-    "latest": "2.2.1",
+    "latest": "2.2.2",
     "releases": {
       "2.0.1": {
         "url": "/v1/plugin/download?version=2.0.1&branch=stable",
@@ -111,6 +111,11 @@
         "url": "/v1/plugin/download?version=2.2.1&branch=stable",
         "filename": "MineSecure-2.2.1-secure.jar",
         "sha256": "e2a211637a50ad011d8220a73defbec4be1547507f70071ec60cd0597cf79577"
+      },
+      "2.2.2": {
+        "url": "/v1/plugin/download?version=2.2.2&branch=stable",
+        "filename": "MineSecure-2.2.2-secure.jar",
+        "sha256": "764bf2c3b283f8fdc1a48651748135e7a3c91d04d0c75c3e8635a83635647307"
       }
     }
   },
