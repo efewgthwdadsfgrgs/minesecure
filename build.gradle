@@ -3,7 +3,7 @@ plugins {
 }
 
 group = 'com.minesecure'
-version = '2.2.1-secure'
+version = '2.2.2-secure'
 
 java {
     sourceCompatibility = JavaVersion.VERSION_21

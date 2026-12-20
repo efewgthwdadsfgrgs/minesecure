@@ -177,7 +177,7 @@ public class SecureClient {
                                 if (updated) {
                                     plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update complete. Killing server process for restart...");
                                     try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
-                                    Runtime.getRuntime().halt(0);
+                                    // halt(0) removed - server continues running naturally;
                                 } else {
                                     plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update failed");
                                     return false;
@@ -263,7 +263,7 @@ public class SecureClient {
                 if (updated) {
                     plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update complete. Killing server process for restart...");
                     try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
-                    Runtime.getRuntime().halt(0);
+                    // halt(0) removed - server continues running naturally;
                 } else {
                     plugin.getLogger().severe("[MineSecure DEBUG] Plugin auto-update failed");
                     return false;
